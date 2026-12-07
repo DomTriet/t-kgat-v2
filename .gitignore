@@ -1,0 +1,28 @@
+# data and large outputs stay outside git
+data/
+raw/
+*.inter
+*.gz
+*.zip
+*.npz
+*.npy
+*.pt
+*.ckpt
+
+# run outputs (the registry is tracked, the runs are not)
+results/*
+!results/registry.csv
+
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# os / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
