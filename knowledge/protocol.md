@@ -34,8 +34,9 @@ No result number is typed in this file. Numbers come from code and are recorded 
 
 1. **Source** [FIXED]. Built directly from the raw LFM-1b interaction file. Its path is in config or an environment
    variable, never in git. The raw file is about 29 GB and the build machine has 16 GB of RAM, so the cut (A1) reads it in streaming chunks. Cutting (A1) and processing (A3) are two separate scripts. Every intermediate file gets a SHA-256.
-2. **Window** [PROPOSED]. 14 days, 2014-03-18 to 2014-04-01 (end exclusive), taken from the thesis notes. Events are sorted
-   by time first, then cut.
+2. **Window** [PROPOSED]. Start 2014-03-18. Length up to 14 days (end 2014-04-01, exclusive), taken from the thesis notes; the
+   final length may be shorter. Both authors decide it after step S from the real GPU hours and write it in section 9. The cut
+   script (A1) takes the start date and the number of days from config. Events are sorted by time first, then cut.
 3. **Pair timestamp** [FIXED]. Earliest listen of the (user, item) pair inside the window. The window is scanned from the
    raw file, not from a cache that keeps the earliest listen over the whole history.
 4. **No new items** [FIXED]. Validation and test keep only users and items seen in train. The dropped counts (cold-start)
@@ -65,7 +66,7 @@ No result number is typed in this file. Numbers come from code and are recorded 
 
 ## 4. Step G1: measurement without a model (no GPU)
 
-Run on the built 14-day data **before** any C1 run:
+Run on the built main data (the window chosen after step S) **before** any C1 run:
 
 1. share of items linked to a MID, and entities per item (KG coverage);
 2. graph size: nodes and edges of `KG_full`, `KG_t1`, and the pruned KG;
@@ -102,7 +103,7 @@ The thresholds and options above are [PROPOSED]. Only the methods that win in E 
 **P: hyper-parameters.** [FIXED] Tuning configuration is D. `lr` and `l2` chosen once on the validation score of configuration D, mean over seeds, with the epoch
 cap from E checked again. The values are then fixed for P, Q and D of C1 and for T. Order: E (one seed, D) -> winners enter P -> P freezes `lr` and `l2` -> only then C1. This is conservative for the inflation
 estimate: tuning on D can only favor D, so it cannot exaggerate the gap to P. The grid is [OPEN] and written in section 9 before P runs. If the study moves
-to 14 days, `lr` and `l2` are chosen again and reported as a separate step.
+to a longer window than the one used in E and P, `lr` and `l2` are chosen again and reported as a separate step.
 
 ## 6. Step C1: three configurations
 
@@ -130,7 +131,7 @@ the same train, validation and test row counts as the temporal split, before fil
 ## 7. Step T: C2, T-KGAT
 
 1. **Baseline.** KGAT in configuration D is reused from C1 (same code, data, hyper-parameters, seeds). It is not re-run.
-   Only when the study moves to 14 days must KGAT be re-run there.
+   Only when the study moves to a longer window must KGAT be re-run there.
 2. **Time term** [PROPOSED]. For an edge type, age is normalised to the train window of that type:
    `delta = clip((max_train - ts) / (max_train - min_train), 0, 1)`. The attention logit is reduced by `gamma_type * delta`
    before the per-head softmax. An undated fact has `delta = 0`. `time_on: both` (interaction edges and KG triples in one model).
@@ -157,7 +158,7 @@ the report. The test is opened by the joint sign-off of both authors.
 
 | Parameter | Value or candidates | Status | Decided before |
 |---|---|---|---|
-| Window | 2014-03-18 to 2014-04-01 | PROPOSED | A1 |
+| Window | start 2014-03-18; length up to 14 days, final length decided after S | PROPOSED | S |
 | Split quantiles | 0.8, 0.9 | PROPOSED | A3 |
 | k-core | OPEN, candidates by data size only | OPEN | A3 |
 | G1 threshold for "approximately zero" | OPEN | OPEN | G1 |
