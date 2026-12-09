@@ -6,17 +6,17 @@ Thesis research on **Temporal Knowledge Graph Attention Networks (T-KGAT)** usin
 
 ### Contribution 1 – Performance Inflation
 
-Quantify performance inflation caused by temporal data leakage and evaluate the effects of interaction splitting and KG availability using the same baseline model.
+Quantify performance inflation caused by temporal data leakage and evaluate the effects of interaction splitting and KG availability. All three settings are built from the same pool of interactions; the models and controls are defined in `knowledge/protocol.md`.
 
 Experimental settings:
 
 | Setting | Interaction | Knowledge Graph |
 | ------- | ----------- | --------------- |
-| A       | Random      | Full KG         |
-| B       | Temporal    | Full KG         |
-| C       | Temporal    | Temporal KG     |
+| P       | Random      | Full KG         |
+| Q       | Temporal    | Full KG         |
+| D       | Temporal    | Temporal KG     |
 
-Experiments cover both warm-start and item cold-start scenarios.
+Scope: warm-start only. Validation and test keep only users and items seen in train. Item cold-start is deferred and is not part of the current protocol.
 
 ### Contribution 2 – Performance Improvement
 
@@ -50,7 +50,7 @@ t-kgat-v2/
 │   ├── protocol.md
 │   └── notes.md
 ├── results/
-│   └── registry.csv
+│   └── registry.csv      (created by the first runner PR)
 ├── AGENTS.md
 ├── README.md
 └── .gitignore
@@ -73,9 +73,10 @@ Data extraction, splitting and preprocessing are implemented as separate steps. 
 1. Dataset extraction and analysis.
 2. Data splitting and preprocessing.
 3. Preliminary experiments on smaller datasets.
-4. Baseline experiments and performance inflation analysis.
-5. T-KGAT development and evaluation.
-6. Hyperparameter selection, optional refit and final testing.
+4. Hyperparameter selection on validation, then frozen for all later runs.
+5. Baseline experiments and performance inflation analysis (Contribution 1).
+6. T-KGAT development and evaluation (Contribution 2).
+7. Optional refit and final testing, only after the gate is approved.
 
 Training and evaluation components should be shared across models where feasible.
 
