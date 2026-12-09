@@ -113,7 +113,7 @@ hours per week in total (Phôn 60 h on 2 accounts, Triết 30 h on 1 account), r
 1. From S, take the seconds per epoch of each model on the 5-day and 7-day sets and check how they scale with the number of
    train pairs (ratio of times against ratio of pairs). If the scaling is roughly linear, extrapolate to larger N; if not,
    say so and do not extrapolate.
-2. For each candidate N in {5, 7, 10, 14}, estimate the GPU hours of all remaining runs (E, P, C1, T) with the epoch cap from
+2. For each candidate N in {5, 7, 10, 14} that A0 found eligible for the chosen end date, estimate the GPU hours of all remaining runs (E, P, C1, T) with the epoch cap from
    E, plus a margin for reruns.
 3. Budget = weekly quota x weeks available x share of the quota allowed for runs. Weeks available and the share are [OPEN]
    and are written in section 9 before N is chosen.
