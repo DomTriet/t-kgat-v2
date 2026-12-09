@@ -30,13 +30,14 @@ No result number is typed in this file. Numbers come from code and are recorded 
 - The score of the original KGAT paper is a reference point, not evidence of inflation: different data, split and item set.
 - **Scope** [FIXED]. Warm-start only: validation and test keep only users and items seen in train (section 2, item 4). Item cold-start is deferred and is not part of this protocol.
 
-## 2. Data (steps A1 and A3)
+## 2. Data (steps A0, A1 and A3)
 
 1. **Source** [FIXED]. Built directly from the raw LFM-1b interaction file. Its path is in config or an environment
    variable, never in git. The raw file is about 29 GB and the build machine has 16 GB of RAM, so the cut (A1) reads it in streaming chunks. Cutting (A1) and processing (A3) are two separate scripts. Every intermediate file gets a SHA-256.
-2. **Window** [PROPOSED]. Start 2014-03-18. Length up to 14 days (end 2014-04-01, exclusive), taken from the thesis notes; the
-   final length may be shorter. Both authors decide it after step S from the real GPU hours and write it in section 9. The cut
-   script (A1) takes the start date and the number of days from config. Events are sorted by time first, then cut.
+2. **Window** [OPEN]. The end date and the length are not fixed in advance. The end date comes from step A0 (below); the
+   length N comes from step S (section 5). Earlier notes used 2014-03-18 to 2014-04-01 with no recorded basis; those dates get
+   no weight here. The cut script (A1) takes the end date and the number of days from config. Events are sorted by time first,
+   then cut.
 3. **Pair timestamp** [FIXED]. Earliest listen of the (user, item) pair inside the window. The window is scanned from the
    raw file, not from a cache that keeps the earliest listen over the whole history.
 4. **No new items** [FIXED]. Validation and test keep only users and items seen in train. The dropped counts (cold-start)
@@ -45,10 +46,31 @@ No result number is typed in this file. Numbers come from code and are recorded 
    window. Train `< t1`, validation `[t1, t2)`, test `>= t2`.
 6. **k-core** [OPEN]. Iterative, on train only. The value of k is decided at step A3 from data size and coverage only.
 7. **Feedback** [PROPOSED]. Implicit; no user sampling.
-8. **Small sets** [PROPOSED]. The 5-day and 7-day sets are cut from the same raw file by the same code, same start date, so
-   step S exercises the real pipeline.
+8. **Small sets** [PROPOSED]. The 5-day and 7-day sets are the last 5 and 7 days before the chosen end date, cut from the
+   same raw file by the same code, so they are nested in the main window and step S exercises the real pipeline.
 9. **Leakage check**. A test suite runs on every built set: no test pair earlier than its split boundary, no user or item
    in validation or test that is absent from train, no duplicate pair, counts reproduce from the hashes.
+
+### Step A0: look at the raw file before cutting (no model, no KG, no scores)
+
+One streaming pass over the raw interaction file. Output, written to files with a SHA-256:
+
+- per day: number of listens, active users, distinct items, new (user, item) pairs;
+- rows with a timestamp outside a plausible range (counted and reported, not hidden);
+- per user: first and last timestamp, as a proxy for the collection period of that user;
+- total rows and the hash of the raw file.
+
+**Selection rule** [PROPOSED]. The thresholds are [OPEN] and are written in section 9 **before** A0 runs. A candidate is an
+end date (a whole day) with a length N in {5, 7, 10, 14}. A candidate is eligible only if all four hold:
+
+1. density: every day in the window has at least the threshold share of the median daily listens;
+2. no abrupt change: the largest day-to-day relative change in daily listens and in new pairs is under the threshold;
+3. collection coverage: at least the threshold share of users have a collection period that covers the whole window;
+4. size: the pairs inside the window reach the minimum needed to build train, validation and test.
+
+The end date is the one for which the largest N is eligible; ties go to the higher collection coverage (criterion 3). The
+main length N is then chosen by the rule in section 5, among the eligible lengths. The rule must not use the KG, any model
+score or the size of the inflation, because choosing the window by what it does to C1 would bias C1.
 
 ## 3. Knowledge graph (steps A2 and A3)
 
@@ -173,12 +195,14 @@ the report. The test is opened by the joint sign-off of both authors.
 
 | Parameter | Value or candidates | Status | Decided before |
 |---|---|---|---|
-| Window | start 2014-03-18; length up to 14 days, final length decided after S | PROPOSED | S |
+| Window end date | chosen at A0 by the selection rule in section 2 | OPEN | A0 |
+| Window length N | candidates 5, 7, 10, 14; chosen after S by the rule in section 5, among the lengths eligible at A0 | OPEN | S |
+| A0 thresholds: density, abrupt change, collection coverage, minimum size | OPEN | OPEN | A0 |
 | Window rule inputs: weeks available, share of quota for runs | OPEN | OPEN | S |
 | Split quantiles | 0.8, 0.9 | PROPOSED | A3 |
 | k-core | OPEN, candidates by data size only | OPEN | A3 |
 | G1 threshold for "approximately zero" | OPEN | OPEN | G1 |
-| Small sets | 5 and 7 days, same start date | PROPOSED | S |
+| Small sets | last 5 and last 7 days before the end date | PROPOSED | S |
 | Noise band | std over 3 seeds of the reference option | PROPOSED | E |
 | Relation pruning | under 5%, under 10%, none | PROPOSED | E |
 | Epoch cap | 100, 150, 200; 98% rule | PROPOSED | E |
