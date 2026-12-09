@@ -98,8 +98,8 @@ standard deviation over 3 seeds of the reference option, measured once at the st
 
 The thresholds and options above are [PROPOSED]. Only the methods that win in E enter P.
 
-**P: hyper-parameters.** `lr` and `l2` chosen once on the validation score of configuration D, mean over seeds, with the epoch
-cap from E checked again. The values are then fixed for P, Q and D of C1. This is conservative for the inflation
+**P: hyper-parameters.** [FIXED] Tuning configuration is D. `lr` and `l2` chosen once on the validation score of configuration D, mean over seeds, with the epoch
+cap from E checked again. The values are then fixed for P, Q and D of C1 and for T. Order: E (one seed, D) -> winners enter P -> P freezes `lr` and `l2` -> only then C1. This is conservative for the inflation
 estimate: tuning on D can only favor D, so it cannot exaggerate the gap to P. The grid is [OPEN] and written in section 9 before P runs. If the study moves
 to 14 days, `lr` and `l2` are chosen again and reported as a separate step.
 
@@ -165,6 +165,7 @@ the report. The test is opened by the joint sign-off of both authors.
 | Epoch cap | 100, 150, 200; 98% rule | PROPOSED | E |
 | Learning-rate schedule | constant, cosine | PROPOSED | E |
 | Data fractions | 1/4, 1/2, full | PROPOSED | E |
+| Tuning configuration | D, one frozen setting shared by P, Q, D and T | FIXED | P |
 | `lr`, `l2` grid | OPEN | OPEN | P |
 | Seeds (3) | OPEN | OPEN | C1 |
 | C1 evaluation set | validation of each configuration | PROPOSED | C1 |
