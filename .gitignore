@@ -1,6 +1,20 @@
 # data and large outputs stay outside git
-data/
-raw/
+/data/
+/raw/
+/datasets/*
+!/datasets/.gitkeep
+!/datasets/raw/
+!/datasets/intermediate/
+!/datasets/processed/
+/datasets/raw/*
+/datasets/intermediate/*
+/datasets/processed/*
+!/datasets/raw/.gitkeep
+!/datasets/intermediate/.gitkeep
+!/datasets/processed/.gitkeep
+/checkpoints/
+/outputs/
+/logs/
 *.inter
 *.gz
 *.zip
@@ -10,8 +24,8 @@ raw/
 *.ckpt
 
 # run outputs (the registry is tracked, the runs are not)
-results/*
-!results/registry.csv
+/results/*
+!/results/registry.csv
 
 # python
 __pycache__/
