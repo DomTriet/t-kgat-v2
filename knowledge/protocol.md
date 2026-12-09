@@ -86,6 +86,21 @@ the report says so plainly.
 model. Seconds per epoch decide whether E, C1 and T fit the GPU quota. Quota as reported by the authors [unverified]: 90 GPU
 hours per week in total (Phôn 60 h on 2 accounts, Triết 30 h on 1 account), reset weekly.
 
+**Window length rule** [PROPOSED]. After S, choose the length N of the main window:
+
+1. From S, take the seconds per epoch of each model on the 5-day and 7-day sets and check how they scale with the number of
+   train pairs (ratio of times against ratio of pairs). If the scaling is roughly linear, extrapolate to larger N; if not,
+   say so and do not extrapolate.
+2. For each candidate N in {5, 7, 10, 14}, estimate the GPU hours of all remaining runs (E, P, C1, T) with the epoch cap from
+   E, plus a margin for reruns.
+3. Budget = weekly quota x weeks available x share of the quota allowed for runs. Weeks available and the share are [OPEN]
+   and are written in section 9 before N is chosen.
+4. N is the largest candidate whose estimate fits the budget. If even N = 5 does not fit, reduce the models first (section 6).
+5. Floor: N must leave enough users and items after k-core and enough dated triples after the cut (G1). If the floor is hit,
+   report it; do not shrink further.
+
+N is written in section 9 before the main set is built. All configurations use the same N.
+
 **E: method experiments.** One seed, configuration D, one model each unless stated. Main score is validation Recall@20.
 Tie rule [PROPOSED]: options within the noise band count as tied and the cheaper option wins. The noise band is the
 standard deviation over 3 seeds of the reference option, measured once at the start of E.
@@ -159,6 +174,7 @@ the report. The test is opened by the joint sign-off of both authors.
 | Parameter | Value or candidates | Status | Decided before |
 |---|---|---|---|
 | Window | start 2014-03-18; length up to 14 days, final length decided after S | PROPOSED | S |
+| Window rule inputs: weeks available, share of quota for runs | OPEN | OPEN | S |
 | Split quantiles | 0.8, 0.9 | PROPOSED | A3 |
 | k-core | OPEN, candidates by data size only | OPEN | A3 |
 | G1 threshold for "approximately zero" | OPEN | OPEN | G1 |
