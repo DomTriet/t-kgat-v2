@@ -14,17 +14,25 @@ Nothing here is copied from the earlier repository: code, data and numbers are a
 
 ```
 README.md
-knowledge/        what to read and what to prompt with
-  protocol.md     the single source of truth for every parameter and rule
+AGENTS.md
+knowledge/        research context and protocol
+  protocol.md     single source of truth (planned)
   notes.md        one line per change after a protocol tag
-source/           everything that runs (added by the first code PR)
-  data/ kg/ models/ train/ eval/ tests/
-configs/          read from protocol.md; a test compares them
+source/
+  data/           extraction, analysis, splitting, preprocessing scripts
+  models/         BPR-MF, KGAT, T-KGAT
+  components/     shared loaders, training, evaluation, metrics, utilities
+  experiments/    preliminary, contribution_1, contribution_2
+  configs/        settings derived from protocol.md
+  tests/          validation of code and research invariants
+datasets/         ignored: raw/, intermediate/, processed/
 results/
   registry.csv    append-only, one row per fit (created by the first runner PR)
 ```
 
-Data and large outputs live outside git. Paths and IDs come from config or environment variables.
+Dataset generation scripts live in `source/data/`. Put local input files in `datasets/raw/`, intermediate data in `datasets/intermediate/`, and model-ready datasets in `datasets/processed/`. These local directories are ignored by Git and will be created by the data pipeline as needed. Paths and IDs come from config or environment variables.
+
+Training and evaluation components should be shared across models where feasible.
 
 ## Rules
 
@@ -35,4 +43,4 @@ Data and large outputs live outside git. Paths and IDs come from config or envir
 
 ## Status
 
-Pre-code. The protocol is a draft under review; no tag yet.
+Scaffold only. The protocol is a draft under review; no tag yet. Dataset and model implementations are intentionally deferred.
