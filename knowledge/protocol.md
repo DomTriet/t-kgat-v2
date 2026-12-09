@@ -33,7 +33,7 @@ No result number is typed in this file. Numbers come from code and are recorded 
 ## 2. Data (steps A1 and A3)
 
 1. **Source** [FIXED]. Built directly from the raw LFM-1b interaction file. Its path is in config or an environment
-   variable, never in git. Cutting (A1) and processing (A3) are two separate scripts. Every intermediate file gets a SHA-256.
+   variable, never in git. The raw file is about 29 GB and the build machine has 16 GB of RAM, so the cut (A1) reads it in streaming chunks. Cutting (A1) and processing (A3) are two separate scripts. Every intermediate file gets a SHA-256.
 2. **Window** [PROPOSED]. 14 days, 2014-03-18 to 2014-04-01 (end exclusive), taken from the thesis notes. Events are sorted
    by time first, then cut.
 3. **Pair timestamp** [FIXED]. Earliest listen of the (user, item) pair inside the window. The window is scanned from the
@@ -82,7 +82,8 @@ the report says so plainly.
 ## 5. Steps S, E and P: small sets and tuning (validation only)
 
 **S.** Build the 5-day and 7-day sets with the pipeline of section 2. Record RAM, build time and seconds per epoch for each
-model. Seconds per epoch decide whether E, C1 and T fit the GPU quota.
+model. Seconds per epoch decide whether E, C1 and T fit the GPU quota. Quota as reported by the authors [unverified]: 90 GPU
+hours per week in total (Phôn 60 h on 2 accounts, Triết 30 h on 1 account), reset weekly.
 
 **E: method experiments.** One seed, configuration D, one model each unless stated. Main score is validation Recall@20.
 Tie rule [PROPOSED]: options within the noise band count as tied and the cheaper option wins. The noise band is the
