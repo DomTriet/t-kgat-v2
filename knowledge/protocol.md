@@ -28,6 +28,7 @@ No result number is typed in this file. Numbers come from code and are recorded 
   permuted-timestamp control (section 7). If the KG part of C1 cannot exist (section 4), the report says so and C1 is the
   split effect only.
 - The score of the original KGAT paper is a reference point, not evidence of inflation: different data, split and item set.
+- **Scope** [FIXED]. Warm-start only: validation and test keep only users and items seen in train (section 2, item 4). Item cold-start is deferred and is not part of this protocol.
 
 ## 2. Data (steps A1 and A3)
 
