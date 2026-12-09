@@ -115,7 +115,8 @@ the same train, validation and test row counts as the temporal split, before fil
 | D (thesis) | temporal | `KG_t1` (train, validation) | the correct protocol |
 
 - Models: BPR-MF (no KG, so Q and D must agree within seed noise; if not, there is a bug and nothing further is read),
-  KGAT without KG, KGAT.
+  KGAT without KG, KGAT. [PROPOSED] Priority is to run all three. Both authors re-decide after step S, when the real
+  seconds per epoch are known; any reduction is written here before the protocol is tagged.
 - Seeds: 3, listed in section 9 [OPEN]. Total 21 fits: BPR-MF in P and Q (6 fits), KGAT without KG in P and Q (6), KGAT in
   P, Q, D (9). Q and D share a split, so BPR-MF and KGAT without KG need no separate D fit.
 - Evaluation set [PROPOSED]: the **validation** set of each configuration, which keeps the test closed. Measuring C1 on test
@@ -166,6 +167,7 @@ the report. The test is opened by the joint sign-off of both authors.
 | Learning-rate schedule | constant, cosine | PROPOSED | E |
 | Data fractions | 1/4, 1/2, full | PROPOSED | E |
 | Tuning configuration | D, one frozen setting shared by P, Q, D and T | FIXED | P |
+| C1 models | BPR-MF, KGAT without KG, KGAT (21 fits); may be reduced after S | PROPOSED | S |
 | `lr`, `l2` grid | OPEN | OPEN | P |
 | Seeds (3) | OPEN | OPEN | C1 |
 | C1 evaluation set | validation of each configuration | PROPOSED | C1 |
