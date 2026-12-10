@@ -4,7 +4,7 @@ Question this file answers: what exactly do we run, in what order, with which pa
 
 Every value or rule carries one label. A step that only describes what is done carries none.
 
-- **[FIXED]** comes from the thesis notes or the advisor's remarks of 15/11; changing it needs the advisor.
+- **[FIXED]** comes from the thesis notes or the advisor's remarks (15/11, 08/12); changing it needs the advisor.
 - **[PROPOSED]** a concrete value or rule suggested here; both authors confirm or change it before the tag.
 - **[OPEN]** must be decided before the step named in section 9. It is never decided after seeing a score.
 
@@ -92,6 +92,9 @@ yet, so the thresholds are set only from the A0 distributions.
    Configuration P and Q of C1 use `KG_full` (section 6).
 4. **Coverage** [FIXED]. Two rates, reported separately: items linked to a MID, and items that still have facts after
    filtering. No minimum is set; low coverage goes to the limitations and does not stop runs.
+5. **Time check** [FIXED]. Asked by the advisor on 08/12. When the KG is built (A2), report per relation the number of
+   triples, the share that has a date, and the form of the date (for example full date, year and month, year only,
+   interval).
 
 ## 4. Step G1: measurement without a model (no GPU)
 
@@ -99,7 +102,7 @@ Run on the built main data (the window chosen after step S) **before** any C1 ru
 
 1. share of items linked to a MID, and entities per item (KG coverage);
 2. graph size: nodes and edges of `KG_full`, `KG_t1`, and the pruned KG;
-3. share of dated triples, per relation;
+3. the time check of section 3, item 5, on the built data;
 4. share of dated triples later than `t1` and later than `t2`, and the number of items with at least one such fact;
 5. cold-start: users and items dropped from validation and test;
 6. a hand-read sample of triples dated after the cut, per relation, to see whether the date is new information at that time
@@ -178,7 +181,8 @@ filtering.
 - **Seeds** [OPEN]: 3 (section 9). Total 21 fits: BPR-MF in P and Q (6 fits), KGAT without KG in P and Q (6), KGAT in P, Q, D (9).
 - **Sanity check** [PROPOSED]: BPR-MF and KGAT without KG ignore the KG, and the item set does not depend on the KG variant
   (section 3, item 4), so Q and D give them identical data and one fit serves both. Check that the interaction files of Q
-  and D have the same hash; if not, there is a bug and nothing further is read.
+  and D have the same hash; if not, there is a bug and nothing further is read. If step S shows BPR-MF is cheap, also fit
+  BPR-MF 3 times at D and compare the scores with Q within seed noise; this is decided after S, before the tag.
 - **Evaluation set** [PROPOSED]: the validation set of each configuration, which keeps the test closed. Measuring C1 on test
   would open it, so that belongs to gate R (section 8).
 - **Metrics** [PROPOSED]: Recall@20 and NDCG@20, full ranking over all items not in the user's training history.
@@ -237,7 +241,7 @@ the report. The test is opened by the joint sign-off of both authors.
 | `lr`, `l2` grid | OPEN | OPEN | P | None yet. |
 | `lr`, `l2` from a small set to the main window | option 1 (as is) or option 2 (choose again) | OPEN | main set is built | Section 5, P. |
 | C1 pool | the main window of length N | PROPOSED | main set is built | Small sets serve S, E and P only. |
-| C1 models | BPR-MF, KGAT without KG, KGAT (21 fits); may be reduced after S | PROPOSED | S | Priority is all three; real GPU hours decide. |
+| C1 models | BPR-MF, KGAT without KG, KGAT (21 fits); may be reduced after S; 3 extra BPR-MF fits at D if S shows them cheap | PROPOSED | S | Priority is all three; real GPU hours decide. |
 | C1 evaluation set | validation of each configuration | PROPOSED | C1 | Keeps the test closed. |
 | Metrics and tests | Recall@20, NDCG@20; bootstrap 95%; Wilcoxon + Holm, alpha 0.05 | PROPOSED | C1 | Convention (the KGAT paper reports @20); standard tests. |
 | `gamma` grid | 1, 3, 10 | PROPOSED | T | Log spacing; none yet beyond that. |
