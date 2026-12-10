@@ -2,15 +2,14 @@
 
 Question this file answers: what exactly do we run, in what order, with which parameters, and how do we read the result?
 
-Every item carries one label:
+Every value or rule carries one label. A step that only describes what is done carries none.
 
 - **[FIXED]** comes from the thesis notes or the advisor's remarks of 15/11; changing it needs the advisor.
-- **[PROPOSED]** a concrete value or rule suggested here; the authors confirm or change it in the review of this PR.
-- **[OPEN]** must be decided before the step named in the table of section 9. It is never decided after seeing a score.
+- **[PROPOSED]** a concrete value or rule suggested here; both authors confirm or change it before the tag.
+- **[OPEN]** must be decided before the step named in section 9. It is never decided after seeing a score.
 
-Every value in section 9 also has a **Basis**: the reason for the value. "Convention" means taken from common practice or from
-the KGAT paper, not tested here. "None yet" means a guess that nobody has defended; the review of this PR must either supply
-a basis or accept it as a convention, and say so in a comment.
+Section 9 gives each value a **Basis**: "convention" (common practice or the KGAT paper, not tested here) or "none yet" (a
+guess nobody has defended). Before the tag, both authors give each "none yet" a basis or accept it as a convention.
 
 No result number is typed in this file. Numbers come from code and are recorded in `results/registry.csv`.
 
@@ -32,16 +31,16 @@ No result number is typed in this file. Numbers come from code and are recorded 
   permuted-timestamp control (section 7). If the KG part of C1 cannot exist (section 4), the report says so and C1 is the
   split effect only.
 - The score of the original KGAT paper is a reference point, not evidence of inflation: different data, split and item set.
-- **Scope** [FIXED]. Warm-start only: validation and test keep only users and items seen in train (section 2, item 4). Item cold-start is deferred and is not part of this protocol.
+- **Scope** [FIXED]. Warm-start only (section 2, item 4). Item cold-start is deferred and is not part of this protocol.
 
 ## 2. Data (steps A0, A1 and A3)
 
-1. **Source** [FIXED]. Built directly from the raw LFM-1b interaction file. Its path is in config or an environment
-   variable, never in git. The raw file is about 29 GB and the build machine has 16 GB of RAM, so the cut (A1) reads it in streaming chunks. Cutting (A1) and processing (A3) are two separate scripts. Every intermediate file gets a SHA-256.
-2. **Window** [OPEN]. The end date and the length are not fixed in advance. The end date comes from step A0 (below); the
-   length N comes from step S (section 5). Earlier notes used 2014-03-18 to 2014-04-01 with no recorded basis; those dates get
-   no weight here. The cut script (A1) takes the end date and the number of days from config. Events are sorted by time first,
-   then cut.
+1. **Source** [FIXED]. Built directly from the raw LFM-1b interaction file (about 29 GB; the build machine has 16 GB of RAM,
+   so the cut reads it in streaming chunks). Its path is in config or an environment variable, never in git. Cutting (A1) and
+   processing (A3) are two separate scripts. Every intermediate file gets a SHA-256.
+2. **Window** [OPEN]. The end date comes from step A0 (below) and the length N from step S (section 5). Dates from earlier
+   notes are not used. The cut script (A1) takes the end date and the number of days from config; events are sorted by time
+   first, then cut.
 3. **Pair timestamp** [FIXED]. Earliest listen of the (user, item) pair inside the window. The window is scanned from the
    raw file, not from a cache that keeps the earliest listen over the whole history.
 4. **No new items** [FIXED]. Validation and test keep only users and items seen in train. The dropped counts (cold-start)
@@ -52,8 +51,8 @@ No result number is typed in this file. Numbers come from code and are recorded 
 7. **Feedback** [PROPOSED]. Implicit; no user sampling.
 8. **Small sets** [PROPOSED]. The 5-day and 7-day sets are the last 5 and 7 days before the chosen end date, cut from the
    same raw file by the same code, so they are nested in the main window and step S exercises the real pipeline.
-9. **Leakage check**. A test suite runs on every built set: no test pair earlier than its split boundary, no user or item
-   in validation or test that is absent from train, no duplicate pair, counts reproduce from the hashes.
+9. **Leakage check** [PROPOSED]. A test suite runs on every built set: no test pair earlier than its split boundary, no user
+   or item in validation or test that is absent from train, no duplicate pair, counts reproduce from the hashes.
 
 ### Step A0: look at the raw file before cutting (no model, no KG, no scores)
 
@@ -64,26 +63,21 @@ One streaming pass over the raw interaction file. Output, written to files with 
 - per user: first and last timestamp, as a proxy for the collection period of that user;
 - total rows and the hash of the raw file.
 
-**Selection rule** [PROPOSED]. The thresholds are [OPEN]. A0 produces the statistics above first; the thresholds are then
-written in section 9 in a commit of their own, **before** the rule is applied to pick the window. Reading raw
-distributions cannot bias C1, because no KG and no model score is involved at that point. A candidate is an
-end date (a whole day inside the plausible range found by A0, after the rows with bad timestamps are set aside) with a
-length N in {5, 7, 10, 14}. A candidate is eligible only if all four hold:
+**Selection rule** [PROPOSED]. A0 produces the statistics above first. The range and the four thresholds below are [OPEN]: they are written
+in section 9 in a commit of their own, after the A0 statistics exist and before the rule is applied. Reading raw
+distributions cannot bias C1, because no KG and no model score is involved. A candidate is an end date (a whole day inside
+the plausible timestamp range, [OPEN] in section 9) with a length N in {5, 7, 10, 14}. It is eligible only if all four hold:
 
 1. density: every day in the window has at least the threshold share of the median daily listens;
 2. no abrupt change: the largest day-to-day relative change in daily listens and in new pairs is under the threshold;
 3. collection coverage: at least the threshold share of users have a collection period that covers the whole window;
 4. size: the pairs inside the window reach the minimum needed to build train, validation and test.
 
-The end date is the one for which the largest N is eligible; ties go to the higher collection coverage (criterion 3). The
-main length N is then chosen by the rule in section 5, among the eligible lengths. The rule must not use the KG, any model
-score or the size of the inflation, because choosing the window by what it does to C1 would bias C1. The same ban holds
-for the floor in section 5: it uses counts from A0 and A3 only, never G1.
-
-The four criteria are [PROPOSED] because they are the properties a window needs for a clean test of C1 (enough activity,
-no break in the data, users observed for the whole window, enough pairs to split). They are not derived from LFM-1b yet;
-the thresholds can be defended only after A0 shows the real distributions, which is why they are fixed between A0 and the
-application of the rule.
+The end date is the one for which the largest N is eligible; ties go to the higher collection coverage (criterion 3). N is
+then chosen among the eligible lengths by section 5. Neither choice may use the KG, a model score or the size of the
+inflation, because choosing the window by what it does to C1 would bias C1. The criteria are the properties a window needs for
+a clean test (enough activity, no break, users observed throughout, enough pairs to split). They are not derived from LFM-1b
+yet, so the thresholds are set only from the A0 distributions.
 
 ## 3. Knowledge graph (steps A2 and A3)
 
@@ -119,29 +113,23 @@ the report says so plainly.
 ## 5. Steps S, E and P: small sets and tuning (validation only)
 
 **S.** Build the 5-day and 7-day sets with the pipeline of section 2. Record RAM, build time and seconds per epoch for each
-model. Seconds per epoch decide whether E, C1 and T fit the GPU quota. Quota as reported by the authors [unverified]: 90 GPU
-hours per week in total (Phôn 60 h on 2 accounts, Triết 30 h on 1 account), reset weekly.
+model. Seconds per epoch decide whether E, C1 and T fit the GPU quota. Quota as reported [unverified]: 90 GPU hours per week
+in total over 3 accounts, reset weekly.
 
 **Window length rule** [PROPOSED]. After S, choose the length N of the main window:
 
-1. From S, take the seconds per epoch of each model on the 5-day and 7-day sets and check how they scale with the number of
-   train pairs (ratio of times against ratio of pairs). If the scaling is roughly linear, extrapolate to larger N; if not,
-   say so and do not extrapolate.
-2. Split the cost by where each step runs. E and P run on the small sets, so their hours are measured in S and do not depend
-   on N. C1 and T run on the main window, so for each candidate N in {5, 7, 10, 14} that A0 found eligible for the chosen end
-   date, estimate their hours plus a margin for reruns. E has not run yet at this point, so use the largest epoch cap (200) as an
-   upper bound; the estimate is redone once when E fixes the cap, and N is final before the main set is built. If lr and l2
-   are chosen again on the main window (section 5, P), add that cost too.
-3. Budget = weekly quota x weeks available x share of the quota allowed for runs. Weeks available and the share are [OPEN]
-   and are written in section 9 before N is chosen.
+1. Check how seconds per epoch (from S) scale with the number of train pairs. If roughly linear, extrapolate to larger N; if
+   not, say so and do not extrapolate.
+2. E and P run on the small sets, so their hours come from S and do not depend on N. For each candidate N that A0 found
+   eligible, estimate the hours of C1 and T plus a margin for reruns, using the largest epoch cap (200) as an upper bound;
+   redo the estimate once when E fixes the cap. Add the cost of option 2 below if it is used.
+3. Budget = weekly quota x weeks available x share of the quota allowed for runs (the last two are [OPEN], section 9).
 4. N is the largest candidate whose estimate fits the budget. If even N = 5 does not fit, reduce the models first (section 6).
-5. Floor: the main set built with N must keep at least the minimum users and items after k-core (A3) and at least the
-   minimum pairs (A0, criterion 4); the minima are [OPEN] and written in section 9. The floor uses counts from A0 and A3
-   only. It does not use G1, because G1 needs the KG and the window rule must not look at the KG. If the floor is hit, report
-   it and do not shrink further. A small number of dated triples after the cut is a G1 result (section 4), reported there; it
-   never changes N.
+5. Floor: the main set must keep at least the minimum users and items after k-core (A3) and the minimum pairs (A0); the
+   minima are [OPEN] (section 9). The floor uses A0 and A3 counts only, never G1, because G1 needs the KG. If it is hit,
+   report it and do not shrink further. Few dated triples after the cut is a G1 result (section 4); it never changes N.
 
-N is written in section 9 before the main set is built. All configurations use the same N.
+N is final and written in section 9 before the main set is built. All configurations use the same N.
 
 **E: method experiments.** One seed, configuration D, one model each unless stated. Main score is validation Recall@20.
 Tie rule [PROPOSED]: options within the noise band count as tied and the cheaper option wins. The noise band is the
@@ -150,40 +138,34 @@ standard deviation over 3 seeds of the reference option, measured once at the st
 | Experiment | Options | Selection rule |
 |---|---|---|
 | KG relation pruning | drop relations under 5% or 10% of triples; no pruning | best score; ties go to fewer relations |
-| Epoch cap | 100, 150, 200 | smallest epoch reaching 98% of the best score of a 200-epoch run, evaluated every 5 epochs |
+| Epoch cap | 100, 150, 200 | smallest cap that reaches 98% of the best score of a 200-epoch run, evaluated every 5 epochs |
 | Learning rate | constant vs decaying (cosine) | best score; ties go to constant |
 
 Two comparisons are measured in E but select nothing:
 
-- **With or without KG.** The object of C1 and C2 is KGAT, a model that uses the KG, so KGAT keeps its KG in every
-  experiment. KGAT without KG is also a model of C1 (section 6); its score here is a sensitivity check and cannot remove the KG.
-- **Data size** (1/4, 1/2, full of the small set). It shows how the validation score scales with data. It does not choose
-  N; N comes only from the budget rule above.
+- **With or without KG.** KGAT keeps its KG in every experiment, because C1 and C2 are about KGAT. KGAT without KG is a C1
+  model (section 6); its score here is for reference.
+- **Data size** (1/4, 1/2, full of the small set). It shows how the score scales with data; N comes only from the budget rule.
 
-The thresholds and options above are [PROPOSED]. Only the methods that win in E enter P.
+The options above are [PROPOSED]. Only the methods that win in E enter P.
 
-**P: hyper-parameters.** [PROPOSED] Tuning configuration is D (decided by Triết in discussion; Phôn confirms or changes it in
-the review of this PR). `lr` and `l2` are chosen once on the validation score of configuration D, mean over seeds, with the
-epoch cap from E checked again. The values are then fixed for P, Q and D of C1 and for T. Order: E (one seed, D) -> winners
-enter P -> P freezes `lr` and `l2` -> only then C1. Why D: the tuning is controlled, one setting shared by all three
-configurations, so a difference between P, Q and D cannot come from different tuning. Tuning on D favors D, which can only
-lower the estimated gap to P, so it cannot exaggerate the inflation. The cost is that D's validation score is
-optimistic, because D is both tuned and scored on the same validation set (listed in section 11).
+**P: hyper-parameters.** The tuning configuration is D [PROPOSED]. `lr` and `l2` are chosen once on the validation score of
+D, mean over the seeds of section 9, with the epoch cap from E checked again; they are then fixed for P, Q and D of C1 and for
+T. Order: E (one seed, D) -> winners enter P -> P freezes `lr` and `l2` -> only then C1. Why D: one shared setting makes P, Q
+and D comparable, so a gap between them cannot come from different tuning. Tuning on D favors D, which can only lower the
+estimated gap to P, so it cannot exaggerate the inflation; the cost is in section 11, item 4. The grid is [OPEN] (section 9).
 
-E and P run on the small sets (section 2, item 8), C1 and T on the main window. Whether `lr` and `l2` chosen on a small set
-carry over to the main window is [OPEN] and is decided together with N, before the main set is built:
+E and P run on the small sets, C1 and T on the main window. Whether `lr` and `l2` carry over to the main window is [OPEN],
+decided with N before the main set is built:
 
-- Option 1: use the values as they are and publish the limit (section 11).
-- Option 2: choose them again on D of the main window and report it as a separate step. This costs GPU hours, which step 2 of
-  the window length rule counts.
-
-The grid is [OPEN] and written in section 9 before P runs.
+- Option 1: use them as they are and publish the limit (section 11, item 5).
+- Option 2: choose them again on D of the main window and report it as a separate step.
 
 ## 6. Step C1: three configurations
 
-All three use the same pool of interactions: the main window of length N chosen in section 5 (not a small set; the small
-sets serve S, E and P). The random split shuffles the pairs of that pool and keeps the same train, validation and test row
-counts as the temporal split, before filtering.
+All three use the same pool of interactions: the main window of length N (section 5), not a small set. The random split
+shuffles the pairs of that pool and keeps the same train, validation and test row counts as the temporal split, before
+filtering.
 
 | Config | Split | KG | Role |
 |---|---|---|---|
@@ -191,17 +173,18 @@ counts as the temporal split, before filtering.
 | Q | temporal | `KG_full` | isolates the part due to a KG with future facts |
 | D (thesis) | temporal | `KG_t1` (train, validation) | the correct protocol |
 
-- Models: BPR-MF (no KG, so Q and D must agree within seed noise; if not, there is a bug and nothing further is read),
-  KGAT without KG, KGAT. [PROPOSED] Priority is to run all three. Both authors re-decide after step S, when the real
-  seconds per epoch are known; any reduction is written here before the protocol is tagged.
-- Seeds: 3, listed in section 9 [OPEN]. Total 21 fits: BPR-MF in P and Q (6 fits), KGAT without KG in P and Q (6), KGAT in
-  P, Q, D (9). Q and D share a split, so BPR-MF and KGAT without KG need no separate D fit.
-- Evaluation set [PROPOSED]: the **validation** set of each configuration, which keeps the test closed. Measuring C1 on test
-  would open the test, so it belongs to gate R (section 8) and needs the joint sign-off.
-- Metrics: Recall@20 and NDCG@20, full ranking over all items not in the user's training history.
-- Decomposition: total inflation = P − D; split part = P − Q; KG part = Q − D.
-- Uncertainty: the evaluation sets of P and D differ, so users cannot be paired. Report (P − D) / D with a 95% bootstrap
-  interval over users, and say plainly when the interval contains 0.
+- **Models** [PROPOSED]: BPR-MF, KGAT without KG, KGAT. Priority is to run all three; both authors re-decide after step S,
+  when the real seconds per epoch are known, and any reduction is written here before the tag.
+- **Seeds** [OPEN]: 3 (section 9). Total 21 fits: BPR-MF in P and Q (6 fits), KGAT without KG in P and Q (6), KGAT in P, Q, D (9).
+- **Sanity check** [PROPOSED]: BPR-MF and KGAT without KG ignore the KG, and the item set does not depend on the KG variant
+  (section 3, item 4), so Q and D give them identical data and one fit serves both. Check that the interaction files of Q
+  and D have the same hash; if not, there is a bug and nothing further is read.
+- **Evaluation set** [PROPOSED]: the validation set of each configuration, which keeps the test closed. Measuring C1 on test
+  would open it, so that belongs to gate R (section 8).
+- **Metrics** [PROPOSED]: Recall@20 and NDCG@20, full ranking over all items not in the user's training history.
+- **Decomposition**: total inflation = P − D; split part = P − Q; KG part = Q − D.
+- **Uncertainty** [PROPOSED]: the evaluation sets of P and D differ, so users cannot be paired. Report (P − D) / D with a 95%
+  bootstrap interval over users, and say plainly when the interval contains 0.
 
 ## 7. Step T: C2, T-KGAT
 
@@ -212,15 +195,14 @@ counts as the temporal split, before filtering.
    before the per-head softmax. An undated fact has `delta = 0`. `time_on: both` (interaction edges and KG triples in one model).
    `gamma = 0` is KGAT.
 3. **Grid** [PROPOSED]. `gamma` in {1, 3, 10}, with `gamma_ui = gamma_kg` during selection.
-4. **Control and ablations.** The permuted-timestamp control is mandatory, because the claim rule (item 6) depends on it.
-   The ablations `tkgat_both_noui` (no time on interaction edges) and `tkgat_both_nokg` (no time on KG edges) are [OPEN]:
-   they run only if the budget left after C1 and the main T runs allows it, and the decision is written in section 9 at
-   the same time as N.
-5. **Statistics.** Wilcoxon signed-rank per user, paired, Holm correction over the comparisons, alpha 0.05. Seeds reported as
-   mean ± sample standard deviation (ddof = 1). With 3 seeds a seed-level test cannot reach p < 0.05, so no significance is
-   claimed at seed level.
-6. **Claim rule.** T-KGAT beats KGAT only if it also beats the permutation control. Beating KGAT without beating the control
-   means the gain does not come from time.
+4. **Control and ablations.** The permuted-timestamp control is mandatory; the claim rule (item 6) needs it. The ablations
+   `tkgat_both_noui` (no time on interaction edges) and `tkgat_both_nokg` (no time on KG edges) are [OPEN]: they run only if
+   budget remains after C1 and the main T runs, decided with N.
+5. **Statistics** [PROPOSED]. Wilcoxon signed-rank per user, paired, Holm correction over the comparisons, alpha 0.05.
+   Seeds reported as mean ± sample standard deviation (ddof = 1). With 3 seeds a seed-level test cannot reach p < 0.05, so
+   no significance is claimed at seed level.
+6. **Claim rule** [PROPOSED]. T-KGAT beats KGAT only if it also beats the permutation control. Beating KGAT without
+   beating the control means the gain does not come from time.
 7. **Known limitation.** For relations like track-to-artist the "date" is the artist's start of activity or birth date, not
    when the fact became true or recent.
 
@@ -235,31 +217,31 @@ the report. The test is opened by the joint sign-off of both authors.
 
 | Parameter | Value or candidates | Status | Decided before | Basis |
 |---|---|---|---|---|
-| Window end date | chosen at A0 by the selection rule in section 2 | OPEN | A0, when the rule is applied | The rule uses properties of the data only; the old dates have no recorded basis. |
-| A0 thresholds: density, abrupt change, collection coverage, minimum size | OPEN | OPEN | A0, after its statistics and before the rule is applied | None yet. Set from the A0 distributions, with no KG and no score. |
-| Window length N | candidates 5, 7, 10, 14; chosen after S by the rule in section 5, among the lengths eligible at A0 | OPEN | main set is built (first estimate after S, redone once after E) | 5 and 7 are the small sets. None yet for 10 and 14; the choice among them is by the budget rule. |
-| Window rule inputs: weeks available, share of quota for runs | OPEN | OPEN | S | None yet. The quota itself is reported by the authors and not verified. |
-| Floor: minimum users and items after k-core, minimum pairs | OPEN | OPEN | S, before N is chosen | None yet. Needed so that train, validation and test are not trivial; set from A0 and A3 counts. |
-| Split quantiles | 0.8, 0.9 | PROPOSED | A3 | Convention (80/10/10). Not tested here; it fixes row shares, not time spans. |
-| k-core | OPEN, candidates by data size only | OPEN | A3 | None yet. |
+| Window end date | from A0 by the rule in section 2 | OPEN | the rule is applied (after A0) | Data properties only; old dates had no basis. |
+| A0 settings: plausible timestamp range, density, abrupt change, collection coverage, minimum size | OPEN | OPEN | the rule is applied (after A0) | None yet; set from the A0 distributions. |
+| Window length N | 5, 7, 10, 14; rule in section 5, among the lengths eligible at A0 | OPEN | main set is built | 5 and 7 are the small sets; none yet for 10 and 14. |
+| Weeks available, share of quota for runs | OPEN | OPEN | N is chosen | None yet; the quota is unverified. |
+| Floor: minimum users and items after k-core, minimum pairs | OPEN | OPEN | N is chosen | None yet; set from A0 and A3 counts. |
+| Split quantiles | 0.8, 0.9 | PROPOSED | A3 | Convention (80/10/10); fixes row shares, not time spans. |
+| k-core | OPEN, by data size only | OPEN | A3 | None yet. |
 | G1 threshold for "approximately zero" | OPEN | OPEN | G1 | None yet. |
 | G1 hand-read sample size per relation | OPEN | OPEN | G1 | None yet. |
-| Small sets | last 5 and last 7 days before the end date | PROPOSED | S | Nested in the main window so S exercises the real pipeline. Sizes chosen to be cheap, with no other basis. |
-| Noise band | std over 3 seeds of the reference option | PROPOSED | E | Usual way to say "within run-to-run noise". 3 seeds is what the budget allows. |
-| Relation pruning | under 5%, under 10%, none | PROPOSED | E | None yet for the two cut points; E tests them. |
-| Epoch cap | 100, 150, 200; 98% rule | PROPOSED | E | None yet. The 98% share is a guess made before E. |
-| Learning-rate schedule | constant, cosine | PROPOSED | E | Constant is the reference; cosine is the usual alternative. Nothing more yet. |
-| Data fractions (sensitivity only) | 1/4, 1/2, full | PROPOSED | E | None yet. Selects nothing. |
-| Tuning configuration | D, one frozen setting shared by P, Q, D and T | PROPOSED | P | One shared setting makes the three configurations comparable; D favors D, which can only lower the gap (section 5). |
-| `lr`, `l2` carried from a small set to the main window | option 1 (as is) or option 2 (choose again) | OPEN | main set is built, with N | Section 5, P. Option 1 is cheaper and its limit is published; option 2 costs GPU hours. |
+| Small sets | last 5 and 7 days before the end date | PROPOSED | S | Nested in the main window; cheap sizes, no other basis. |
+| Seeds | 3 | OPEN | E | Budget; 3 seeds cannot support a seed-level test. |
+| Noise band | std over 3 seeds of the reference option | PROPOSED | E | Usual meaning of "within run-to-run noise". |
+| Relation pruning | under 5%, under 10%, none | PROPOSED | E | None yet for the cut points. |
+| Epoch cap | 100, 150, 200; 98% rule | PROPOSED | E | None yet; the 98% share is a guess. |
+| Learning-rate schedule | constant, cosine | PROPOSED | E | Constant is the reference; cosine is the usual alternative. |
+| Data fractions (select nothing) | 1/4, 1/2, full | PROPOSED | E | None yet. |
+| Tuning configuration | D, one frozen setting for P, Q, D and T | PROPOSED | P | Comparability across configurations (section 5). |
 | `lr`, `l2` grid | OPEN | OPEN | P | None yet. |
-| C1 pool | the main window of length N | PROPOSED | S | The small sets serve S, E and P only. |
-| C1 models | BPR-MF, KGAT without KG, KGAT (21 fits); may be reduced after S | PROPOSED | S | Priority is all three; the real GPU hours decide. |
-| Seeds (3) | OPEN | OPEN | C1 | Budget. With 3 seeds no seed-level significance can be claimed. |
+| `lr`, `l2` from a small set to the main window | option 1 (as is) or option 2 (choose again) | OPEN | main set is built | Section 5, P. |
+| C1 pool | the main window of length N | PROPOSED | main set is built | Small sets serve S, E and P only. |
+| C1 models | BPR-MF, KGAT without KG, KGAT (21 fits); may be reduced after S | PROPOSED | S | Priority is all three; real GPU hours decide. |
 | C1 evaluation set | validation of each configuration | PROPOSED | C1 | Keeps the test closed. |
-| `gamma` grid | 1, 3, 10 | PROPOSED | T | Log spacing around 1. None yet beyond that. |
-| Permuted-timestamp control | mandatory | PROPOSED | T | The claim rule in section 7 needs it. |
-| Ablations `tkgat_both_noui`, `tkgat_both_nokg` | run only if budget remains | OPEN | main set is built, with N | Optional; the claim does not depend on them. |
+| Metrics and tests | Recall@20, NDCG@20; bootstrap 95%; Wilcoxon + Holm, alpha 0.05 | PROPOSED | C1 | Convention (the KGAT paper reports @20); standard tests. |
+| `gamma` grid | 1, 3, 10 | PROPOSED | T | Log spacing; none yet beyond that. |
+| Ablations `tkgat_both_noui`, `tkgat_both_nokg` | only if budget remains | OPEN | main set is built | Optional; the claim does not depend on them. |
 | Refit and test in scope | OPEN | OPEN | decided by both authors | The test stays closed until both sign. |
 
 ## 10. Registry and provenance
@@ -275,15 +257,9 @@ the report. The test is opened by the joint sign-off of both authors.
 1. The authors saw the old validation scores before writing these rules, so pre-registration stops tuning after the fact
    and cannot erase that knowledge.
 2. KGAT with KG inherits `lr` and `l2` chosen at P; its parameters are not tuned separately on the KG model.
-3. The study covers the part of LFM-1b that has a Freebase link, and validation and test keep only users and items seen in
-   train; results speak for this subset, not for all of LFM-1b.
-4. Configuration D is tuned and scored on the same validation set, so its validation score is optimistic. P and Q reuse
-   the settings tuned on D, so they are not at their own optimum. Both effects tend to lower the estimated inflation and do not raise it.
-5. `lr` and `l2` are chosen on a small set (or re-chosen on the main window, section 5, option 2). With option 1 the values
-   were not checked on the main window; that transfer is not verified.
-6. Until gate R is opened every reported score is a validation score and carries selection optimism from E, P and the choice
-   of `gamma`. No test number exists before the gate.
-7. The main window is short (5 to 14 days) and its end date is chosen by data properties at A0. Results speak for that
-   window, not for LFM-1b as a whole or for other periods.
-8. Several rules are [PROPOSED] with "None yet" as basis in section 9 (thresholds, grids, the 98% share). They were fixed
-   before the runs they govern, but they were not derived from this data.
+3. The study covers the part of LFM-1b that has a Freebase link, users and items seen in train, and a short window (5 to 14
+   days) whose end date is chosen at A0. Results speak for that subset and period, not for all of LFM-1b.
+4. D is tuned and scored on the same validation set, so its score is optimistic; P and Q reuse D's settings and are not at their
+   own optimum. Both effects tend to lower the estimated inflation.
+5. With option 1 (section 5, P), `lr` and `l2` chosen on a small set were not checked on the main window.
+6. Until gate R is opened every score is a validation score and carries selection optimism from E, P and the choice of `gamma`.
