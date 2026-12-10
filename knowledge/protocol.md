@@ -4,7 +4,7 @@ Question this file answers: what exactly do we run, in what order, with which pa
 
 Every value or rule carries one label. A step that only describes what is done carries none.
 
-- **[FIXED]** comes from the thesis notes or the advisor's remarks (15/11, 08/12); changing it needs the advisor.
+- **[FIXED]** comes from the thesis notes or the advisor's remarks (15/11, 05/12, 08/12); changing it needs the advisor.
 - **[PROPOSED]** a concrete value or rule suggested here; both authors confirm or change it before the tag.
 - **[OPEN]** must be decided before the step named in section 9. It is never decided after seeing a score.
 
@@ -31,7 +31,7 @@ No result number is typed in this file. Numbers come from code and are recorded 
   permuted-timestamp control (section 7). If the KG part of C1 cannot exist (section 4), the report says so and C1 is the
   split effect only.
 - The score of the original KGAT paper is a reference point, not evidence of inflation: different data, split and item set.
-- **Scope** [FIXED]. Warm-start only (section 2, item 4). Item cold-start is deferred and is not part of this protocol.
+- **Scope** [FIXED]. Warm-start only (section 2, item 4), as the advisor said at the meeting of 05/12. Item cold-start is deferred and is not part of this protocol.
 
 ## 2. Data (steps A0, A1 and A3)
 
