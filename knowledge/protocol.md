@@ -38,6 +38,9 @@ No result number is typed in this file. Numbers come from code and are recorded 
 1. **Source** [FIXED]. Built directly from the raw LFM-1b interaction file (about 29 GB; the build machine has 16 GB of RAM,
    so the cut reads it in streaming chunks). Its path is in config or an environment variable, never in git. Cutting (A1) and
    processing (A3) are two separate scripts. Every intermediate file gets a SHA-256.
+   Primary input archive: [data-last-fm.zip](https://drive.google.com/file/d/1uJv74KwX3e0w7azRlfW80kfwbHGt1ZXh/view)
+   in the shared [data folder](https://drive.google.com/drive/folders/1NMkts7TVcFc9dDj1OsvsYXxK9Ms31Mfc).
+   Raw interaction member verified inside the archive: `data-last-fm/lfm1b-tracks/lfm1b-tracks.inter`.
 2. **Window** [OPEN]. The end date comes from step A0 (below) and the length N from step S (section 5). Dates from earlier
    notes are not used. The cut script (A1) takes the end date and the number of days from config; events are sorted by time
    first, then cut.
@@ -56,12 +59,20 @@ No result number is typed in this file. Numbers come from code and are recorded 
 
 ### Step A0: look at the raw file before cutting (no model, no KG, no scores)
 
+Run A0 on the local machine. Write statistics and provenance under `datasets/intermediate/a0/`; do not export an
+interaction or user-item pair dataset. Implementation details are drafted in [a0-spec.md](docs/a0-spec.md).
+
 One streaming pass over the raw interaction file. Output, written to files with a SHA-256:
 
 - per day: number of listens, active users, distinct items, new (user, item) pairs;
 - rows with a timestamp outside a plausible range (counted and reported, not hidden);
 - per user: first and last timestamp, as a proxy for the collection period of that user;
 - total rows and the hash of the raw file.
+
+**Daily statistics** [PROPOSED; confirmed by the author on 2026-12-11]. Group days in UTC. A new (user, item) pair is
+counted exactly once, on the UTC day of its minimum timestamp over the entire raw interaction file, regardless of input
+row order. A pair heard on days 1, 2 and 3 is new only on day 1. This is an A0 statistic; section 2, item 3 still defines
+the model dataset's pair timestamp as the earliest listen inside the selected window.
 
 **Selection rule** [PROPOSED]. A0 produces the statistics above first. The range and the four thresholds below are [OPEN]: they are written
 in section 9 in a commit of their own, after the A0 statistics exist and before the rule is applied. Reading raw
@@ -83,6 +94,16 @@ yet, so the thresholds are set only from the A0 distributions.
 
 1. **Source** [PROPOSED]. A Freebase RDF dump (snapshot recorded by file name and SHA-256) and a track-to-MID mapping
    (upstream file and SHA-256 recorded). Both are provenance items required before the first run.
+   Primary mapping archive: [lastfm-links-recbole.zip](https://drive.google.com/file/d/1SqoD1_3VgqjrsOo4TJfoR_AeKe_jHl6x/view)
+   in the same shared data folder; approximately 1.2 million linked `item_id`–`freebase_id` entries are author-reported
+   (archive contents and count pending verification).
+   Primary KG input: the Freebase RDF dump ([original Google documentation](https://developers.google.com/freebase/index)),
+   obtained from the [Hugging Face community mirror](https://huggingface.co/datasets/alex999819/freebase).
+   The mirror identifies `freebase-rdf-latest.gz` as snapshot `2015-08-09`; verify the file's SHA-256 against the mirror's
+   `SHA256SUMS` and record the source revision before extraction.
+   An [Internet Archive copy](https://archive.org/download/freebase-rdf-latest/freebase-rdf-latest.gz) is also available:
+   its [item metadata](https://archive.org/metadata/freebase-rdf-latest) is dated `2015-04-16` and lists 31,305,093,084 bytes,
+   unlike the Hugging Face file (32,191,685,487 bytes). It is not an interchangeable copy of the selected snapshot.
 2. **Variants** [PROPOSED].
    - `KG_full`: all facts.
    - `KG_t1` and `KG_t2`: a dated fact later than the cut is removed; an undated fact is kept, because it cannot be placed
@@ -222,6 +243,8 @@ the report. The test is opened by the joint sign-off of both authors.
 | Parameter | Value or candidates | Status | Decided before | Basis |
 |---|---|---|---|---|
 | Window end date | from A0 by the rule in section 2 | OPEN | the rule is applied (after A0) | Data properties only; old dates had no basis. |
+| A0 day timezone | UTC | PROPOSED | A0 | Convention; confirmed by the author on 2026-12-11. |
+| A0 new-pair day | UTC day of the pair's minimum timestamp over the entire raw interaction file; count each pair once | PROPOSED | A0 | Meaning of first appearance; confirmed by the author on 2026-12-11. |
 | A0 settings: plausible timestamp range, density, abrupt change, collection coverage, minimum size | OPEN | OPEN | the rule is applied (after A0) | None yet; set from the A0 distributions. |
 | Window length N | 5, 7, 10, 14; rule in section 5, among the lengths eligible at A0 | OPEN | main set is built | 5 and 7 are the small sets; none yet for 10 and 14. |
 | Weeks available, share of quota for runs | OPEN | OPEN | N is chosen | None yet; the quota is unverified. |
