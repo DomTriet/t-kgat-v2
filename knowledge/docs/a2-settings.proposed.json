@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "review_status": "pending",
+  "sources": {
+    "dump": {
+      "url": "https://huggingface.co/datasets/alex999819/freebase/resolve/6e01f784a8255f14b264e0aec99320ad3a1dc97c/freebase-rdf-latest.gz",
+      "revision": "6e01f784a8255f14b264e0aec99320ad3a1dc97c",
+      "sha256": "b3d21c80dc512c8ed3c37279516340ef7a77027d593932c7c3fb22d40dfd47f4"
+    },
+    "mapping": {
+      "url": "https://drive.google.com/file/d/1SqoD1_3VgqjrsOo4TJfoR_AeKe_jHl6x/view",
+      "revision": null,
+      "sha256": "d263440fd427618424d63b94a706d46f00f95e6b081a1b522fa7b51e5bbf7ef5",
+      "member": "lastfm-links-recbole/item_links.tsv",
+      "member_sha256": "ec6783bfae5c17b1495fcd244eabc58cf69af2ac9067bbab352ef948bb46705f"
+    }
+  },
+  "rules": {
+    "hops": 2,
+    "direction": "both",
+    "cvt_hop": "schema_semantic",
+    "timezone": "UTC",
+    "date_only": "end_of_day",
+    "partial_dates": "period_end",
+    "multiple_dates": "earliest_same_semantics",
+    "entity_life_fallback": false,
+    "recording_date": "music.recording.date",
+    "release_date": "music.release.release_date",
+    "timestamp_rules": {
+      "common.topic.notable_types": "null",
+      "music.recording.releases": "release_tail",
+      "music.recording.artist": "recording_head",
+      "music.recording.engineer": "recording_head",
+      "music.recording.producer": "recording_head",
+      "music.recording.canonical_version": "relation_only",
+      "music.recording.song": "recording_head",
+      "music.single.versions": "relation_only",
+      "music.recording.featured_artists": "recording_head"
+    },
+    "type_expansion": "terminal",
+    "cvt_routes": []
+  }
+}

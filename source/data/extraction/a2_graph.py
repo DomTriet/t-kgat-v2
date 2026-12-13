@@ -10,6 +10,8 @@ SCHEMA_PREDICATES = tuple(NS + name for name in (
 ))
 TYPE = NS + "type.object.type"
 NOTABLE = NS + RELATIONS[0]
+RECORD_COLUMNS = ("byte_offset BIGINT, s VARCHAR, p VARCHAR, o VARCHAR, kind VARCHAR, "
+                  "datatype VARCHAR, literal_language VARCHAR, raw BLOB, parse_error VARCHAR")
 
 
 def iri(value):
@@ -23,8 +25,7 @@ def sql_text(value):
 def refresh_views(db, artifacts, resolve):
     """Query immutable source parts directly instead of restoring a giant database."""
     definitions = {
-        "records": "byte_offset BIGINT, s VARCHAR, p VARCHAR, o VARCHAR, kind VARCHAR, "
-                   "datatype VARCHAR, literal_language VARCHAR, raw BLOB, parse_error VARCHAR",
+        "records": RECORD_COLUMNS,
         "mapping": "item_id VARCHAR, mid VARCHAR, raw_mid VARCHAR",
         "done": "node VARCHAR, expand BOOLEAN, cvt BOOLEAN",
     }
@@ -41,8 +42,8 @@ def refresh_views(db, artifacts, resolve):
 
 
 def property_in_type(db, predicate, type_id):
-    return bool(db.execute("""SELECT count(*) FROM rdf WHERE
-        (s=? AND p=? AND o=?) OR (s=? AND p=? AND o=?)""", [
+    return bool(db.execute("""SELECT count(*) FROM rdf WHERE kind='resource' AND
+        ((s=? AND p=? AND o=?) OR (s=? AND p=? AND o=?))""", [
             predicate, NS + "type.property.schema", type_id,
             type_id, NS + "type.type.properties", predicate,
         ]).fetchone()[0])
@@ -51,17 +52,24 @@ def property_in_type(db, predicate, type_id):
 def make_edges(db, rules):
     db.execute("""CREATE OR REPLACE TEMP TABLE cvt_nodes AS SELECT DISTINCT instance.s node
         FROM rdf instance JOIN rdf types ON instance.o=types.s
-        WHERE instance.p=? AND types.p=? AND types.o='true'""",
-               [TYPE, NS + "freebase.type_hints.mediator"])
+        WHERE instance.p=? AND instance.kind='resource' AND types.p=? AND types.o='true'
+        UNION SELECT DISTINCT edge.o FROM rdf edge JOIN rdf expected ON edge.p=expected.s
+        JOIN rdf types ON expected.o=types.s
+        WHERE edge.kind='resource' AND expected.kind='resource' AND expected.p=? AND types.p=? AND types.o='true'""",
+               [TYPE, NS + "freebase.type_hints.mediator", NS + "type.property.expected_type",
+                NS + "freebase.type_hints.mediator"])
     db.execute("""CREATE OR REPLACE TEMP TABLE events (
         h VARCHAR, p VARCHAR, t VARCHAR, cvt VARCHAR, from_predicate VARCHAR,
-        to_predicate VARCHAR, route_id INTEGER, graph_edge BOOLEAN)""")
+        to_predicate VARCHAR, route_id INTEGER, graph_edge BOOLEAN,
+        entry_predicate VARCHAR, exit_predicate VARCHAR, cvt_type VARCHAR)""")
     unresolved = []
     for index, route in enumerate(rules["cvt_routes"]):
         entry, exit_predicate, type_id = map(iri, (route["entry"], route["exit"], route["cvt_type"]))
-        schema_ok = db.execute("""SELECT count(*) FROM rdf WHERE s=? AND p=? AND o=?""",
+        schema_ok = db.execute("""SELECT count(*) FROM rdf WHERE s=? AND p=? AND o=? AND kind='resource'""",
                                [entry, NS + "type.property.expected_type", type_id]).fetchone()[0]
         schema_ok = schema_ok and property_in_type(db, exit_predicate, type_id)
+        schema_ok = schema_ok and db.execute("SELECT count(*) FROM rdf WHERE s=? AND p=? AND o='true'",
+                                            [type_id, NS + "freebase.type_hints.mediator"]).fetchone()[0]
         for predicate in route["filters"]:
             schema_ok = schema_ok and property_in_type(db, iri(predicate), type_id)
         if not schema_ok:
@@ -69,7 +77,7 @@ def make_edges(db, rules):
             continue
         from_predicate = None
         if route["from"] and property_in_type(db, iri(route["from"]), type_id):
-            if db.execute("SELECT count(*) FROM rdf WHERE s=? AND p=? AND o=?", [
+            if db.execute("SELECT count(*) FROM rdf WHERE s=? AND p=? AND o=? AND kind='resource'", [
                 iri(route["from"]), NS + "type.property.expected_type", NS + "type.datetime",
             ]).fetchone()[0]:
                 from_predicate = iri(route["from"])
@@ -78,13 +86,14 @@ def make_edges(db, rules):
             f"AND role.o={sql_text(iri(value))} AND role.kind='resource')"
             for key, value in route["filters"].items())
         db.execute(f"""INSERT INTO events
-            SELECT DISTINCT a.s, ?, b.o, a.o, ?, ?, ?, ? FROM rdf a
+            SELECT DISTINCT a.s, ?, b.o, a.o, ?, ?, ?, ?, ?, ?, ? FROM rdf a
             JOIN rdf b ON a.o=b.s JOIN cvt_nodes cvt ON a.o=cvt.node
-            JOIN rdf types ON types.s=a.o AND types.p=? AND types.o=?
-            WHERE a.p=? AND b.p=? AND b.kind='resource' {filters}""", [
+            JOIN rdf types ON types.s=a.o AND types.p=? AND types.o=? AND types.kind='resource'
+            WHERE a.p=? AND a.kind='resource' AND b.p=? AND b.kind='resource' {filters}""", [
                 iri(route["relation"]), from_predicate,
                 iri(route["to"]) if route["to"] else None, index,
-                route["mode"] == "relation", TYPE, type_id, entry, exit_predicate,
+                route["mode"] == "relation", entry, exit_predicate, type_id,
+                TYPE, type_id, entry, exit_predicate,
             ])
     db.execute("""CREATE OR REPLACE TEMP TABLE edges AS
         SELECT DISTINCT s h, p, o t FROM rdf WHERE p IN (SELECT unnest(?)) AND kind='resource'
@@ -110,7 +119,9 @@ def build_graph(db, rules):
         db.execute("INSERT INTO facts SELECT h,p,t,? FROM step", [depth + 1])
         db.execute("INSERT INTO reached SELECT node,?,bool_or(expand) FROM step GROUP BY node", [depth + 1])
         db.execute("""CREATE OR REPLACE TEMP TABLE reached AS
-            SELECT node,min(depth)::INTEGER depth,bool_or(expand) expand FROM reached GROUP BY node""")
+            WITH nearest AS (SELECT node,min(depth) depth FROM reached GROUP BY node)
+            SELECT r.node,n.depth::INTEGER depth,bool_or(r.expand) expand FROM reached r
+            JOIN nearest n ON r.node=n.node AND r.depth=n.depth GROUP BY r.node,n.depth""")
     db.execute("""CREATE OR REPLACE TEMP TABLE facts AS
         SELECT h,p,t,min(hop)::INTEGER hop,sha256(to_json(list_value(h,p,t))) fact_id
         FROM facts GROUP BY h,p,t""")
@@ -118,14 +129,22 @@ def build_graph(db, rules):
 
 
 def unresolved_cvt_count(db, rules):
-    unresolved = make_edges(db, rules)
-    known_entries = [iri(route["entry"]) for index, route in enumerate(rules["cvt_routes"])
-                     if index not in unresolved and route["mode"] == "relation"]
-    return db.execute("""SELECT count(*) FROM (SELECT DISTINCT r.s,r.p,r.o FROM rdf r
+    """Require a matched event for this instance and physical relation path."""
+    db.execute("""CREATE OR REPLACE TEMP TABLE unresolved_cvts AS
+        SELECT DISTINCT r.s,r.p,r.o,c.node cvt FROM rdf r
         JOIN cvt_nodes c ON (r.s=c.node OR r.o=c.node)
-        JOIN reached n ON (r.s=n.node OR r.o=n.node)
-        WHERE n.depth<2 AND n.expand AND r.p IN (SELECT unnest(?))
-        AND r.p NOT IN (SELECT unnest(?)))""", [[NS + value for value in RELATIONS], known_entries]).fetchone()[0]
+        WHERE r.p IN (SELECT unnest(?)) AND
+        (EXISTS (SELECT 1 FROM reached n WHERE n.depth<2 AND n.expand AND (r.s=n.node OR r.o=n.node))
+         OR EXISTS (SELECT 1 FROM rdf exit_record JOIN reached n ON exit_record.o=n.node
+            WHERE exit_record.s=c.node AND exit_record.p IN (SELECT unnest(?))
+                AND exit_record.kind='resource' AND n.depth<2 AND n.expand))
+        AND NOT EXISTS (SELECT 1 FROM events e WHERE e.graph_edge AND
+            e.cvt=c.node AND ((e.h=r.s AND e.cvt=r.o AND e.entry_predicate=r.p)
+             OR (e.cvt=r.s AND e.t=r.o AND e.exit_predicate=r.p)))""",
+               [[NS + value for value in RELATIONS] + [iri(route["entry"]) for route in rules["cvt_routes"]
+                                                     if route["mode"] == "relation"],
+                [iri(route["exit"]) for route in rules["cvt_routes"]]])
+    return db.execute("SELECT count(*) FROM unresolved_cvts").fetchone()[0]
 
 
 def plan_requests(db, rules):
@@ -150,6 +169,12 @@ def plan_requests(db, rules):
             WHERE p=? AND s IN (SELECT node FROM reached)
             UNION SELECT s,false FROM rdf WHERE p=? AND o IN (SELECT node FROM reached)""",
                    [iri(route["entry"]), iri(route["exit"])])
+    # Unknown routes still need the complete instance description and incoming links.
+    db.execute("""INSERT INTO needed SELECT DISTINCT c.node,false FROM rdf r
+        JOIN cvt_nodes c ON (r.s=c.node OR r.o=c.node)
+        JOIN reached n ON (r.s=n.node OR r.o=n.node)
+        WHERE n.depth<2 AND n.expand AND r.p IN (SELECT unnest(?))""",
+               [[NS + value for value in RELATIONS]])
     db.execute("""INSERT INTO needed SELECT r.o,false FROM rdf r JOIN cvt_nodes c ON r.s=c.node
         WHERE r.kind='resource' AND r.s IN (SELECT node FROM needed)""")
     db.execute("""CREATE OR REPLACE TEMP TABLE needed AS SELECT node,bool_or(expand) expand
@@ -180,5 +205,7 @@ def select_records(db, rows, rules):
         OR EXISTS (SELECT 1 FROM requests r WHERE r.node=i.s)
         OR EXISTS (SELECT 1 FROM requests r WHERE r.node=i.o AND
             (r.cvt OR i.p IN (SELECT unnest(?)) OR (r.expand AND i.p IN (SELECT unnest(?))))))
-        AND NOT EXISTS (SELECT 1 FROM records old WHERE old.byte_offset=i.byte_offset)""",
+        AND NOT EXISTS (SELECT 1 FROM retained_offsets old
+            WHERE old.byte_offset=i.byte_offset AND old.byte_offset BETWEEN
+                (SELECT min(byte_offset) FROM incoming) AND (SELECT max(byte_offset) FROM incoming))""",
                [list(SCHEMA_PREDICATES), inbound, [NS + value for value in RELATIONS]])

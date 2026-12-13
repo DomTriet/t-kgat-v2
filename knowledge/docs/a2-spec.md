@@ -197,6 +197,15 @@ controlled by the authors. This is transport/storage of the selected source, not
 Freebase copy. Input preparation is a separate prerequisite; this spec does not create or publish a Dataset. Check
 the account's upload/storage limits and that Kaggle exposes the original Gzip bytes without automatic unpacking.
 
+The [Kaggle Dataset documentation](https://www.kaggle.com/docs/datasets) describes **Remote Files**: create a
+Dataset from a public URL, with Kaggle fetching the bytes directly. Use the pinned Hugging Face `resolve/<revision>/`
+URL in [a2-settings.proposed.json](a2-settings.proposed.json), rather than downloading to Windows and uploading again.
+The connector can also be attempted for the public mapping download URL. Drive confirmation redirects, this
+particular 32 GB import, and preservation of the compressed file have **not** been verified in the account.
+Kaggle documents archive unpacking; inspect the resulting Input and verify the original compressed SHA-256 before
+using it. Do not silently recompress an unpacked file, substitute another snapshot, or store the dump in saved Output.
+If Remote Files cannot preserve/import it, stop at this prerequisite and validate another cloud-to-cloud transport.
+
 Keep the 32.2 GB dump out of Notebook Output: Kaggle currently documents a 20 GB output allowance. Record the raw
 Input's immutable version and full-file verification result. Verify bytes before first extraction; a matching name
 or advertised hash is insufficient. Verification reads compressed input and is not a full extraction. Rebind source
@@ -210,7 +219,10 @@ compatibility with the Kaggle Python image before relying on it. Claim Gzip CRC 
 integrity-capable check has actually validated the complete stream and all members. Reaching EOF after an indexed
 seek does not itself prove that check; distinguish it from the required whole compressed-file SHA-256 verification.
 Sequential reads alone do not trigger this library's automatic index building. The implementation explicitly seeks
-the decoder to the committed uncompressed position before exporting its index; that stream then closes. It uses
+the decoder to the committed uncompressed position before exporting its index, then discards the read-ahead buffer.
+Reuse the raw decoder throughout the session and create a new buffer at each unit; import the persisted index once
+on session restoration. Keep the largest committed `index_coverage` and reuse that index without export while a
+later scan is inside its coverage. It uses
 4 MiB seek-point spacing and 128 KiB compressed/read-ahead buffers. A fixture larger than the spacing verifies both
 the recovered bytes and that importing the index avoids reading the entire processed prefix again.
 
@@ -238,11 +250,40 @@ datatype/language and original bytes through provenance. Do not serialize a Pyth
 assume every frontier, distinct key or candidate set fits in RAM. Use disk-backed tables and bounded batch membership
 joins when sets grow. Do not copy all prior Parquet parts into writable storage just to query them.
 
+Processing batches and durable commits are separate. One scan work unit keeps the decoder open across up to
+`checkpoint_batches` (default 10), stopping earlier after `checkpoint_seconds` (600) or `shard_bytes` (256 MiB of
+raw RDF). It stages selected records in a disk-backed pending table, seals one Parquet shard and exports one index
+at the committed boundary only if the indexed range grew. A failed group replays from its previous checkpoint;
+it does not skip pending rows.
+An actual seek point may require bounded decompression replay, rather than a zero-byte continuation.
+
+Build the retained physical-offset table and its lookup index once per restored session. Batch deduplication probes
+that table within the batch's offset range; it no longer scans every raw Parquet shard per batch. Exact RDF-term
+deduplication still happens separately for semantic facts. Refresh data views on restore/frontier completion, and
+prepare graph/temporal joins once per assignment session, rather than rebuilding them per processing batch or
+assignment partition. Frontier planning still reads accumulated evidence, and the offset index is reconstructed on
+each session. These costs grow with retained data and must be measured; there is no claim of constant total cost.
+
 Start sample work with A0's resource conventions where applicable: batches of 100,000 rows, a 4 GB DuckDB budget and
 four threads. Also bound batch bytes for long RDF literals. Batch size, byte budget, index spacing, shard size,
 checkpoint interval, spill limit and output/time reserves are execution controls, to be measured and recorded rather
 than added as research parameters. Keep rebuildable DuckDB/spill state on scratch storage; preserve non-rebuildable
 frontiers, parts and indexes in Output. Monitor actual available space, not just the advertised allowance.
+
+DuckDB staging and spill, pending COPY files, and index export use scratch **outside** saved Output by default.
+Each finished file is measured and admitted before copying into Output, including byte/file headroom, estimated next
+index growth, metadata reserve and actual filesystem free space. Superseded owned indexes are deleted only after the
+new checkpoint commits. A one-second monitor samples process/child RSS, scratch/output bytes and file count, and
+interrupts long SQL on deadline, scratch limit or low free space. Parsing checks its deadline every 1,024 records.
+Reserve at least the configured closing time and twice the largest observed checkpoint time before new work.
+The 12 metadata file slots and 32 MiB metadata reserve are operational headroom, not Kaggle's published file limit.
+
+Admission prevents knowingly publishing an oversized part; it cannot reserve the physical filesystem against other
+processes. A native Gzip/index operation, filesystem copy or hash can outlast a polling interval; scratch COPY can
+grow between samples. Hashing sealed Parquet respects the session deadline. Out-of-space, interrupted SQL or Output
+admission failure restores the last committed state and removes this attempt's uncommitted published parts, then
+reports `paused`. Failure before the first checkpoint is `failed`. A hard process/session kill still requires the
+last **saved** Output. Actual index/flush/hash timings must establish a safe reserve before production.
 
 ### Checkpoint and Output Consistency
 
@@ -278,6 +319,22 @@ Check Kaggle's actual attachment/file limits and measure lineage growth in the s
 Inputs are automatically mounted or that the final Output contains all prior data. Consolidation, if needed, must
 remain lossless and respect the current output quota. Stop with a resumable state before output capacity is exhausted.
 
+The [Notebook documentation](https://www.kaggle.com/docs/notebooks) confirms multiple data sources and reuse of
+Notebook Outputs. No authoritative numeric ancestor-attachment cap was established in this review; verify the
+actual account/editor rather than assuming unlimited attachments or a specific number. Pin saved versions and
+check that each required artifact is mounted. Hash validation rejects missing/corrupt ancestor files.
+
+In the same notebook, `MODE='consolidate'` validates the current checkpoint and all its ancestors, coalesces Parquet
+parts by kind, and copies active frontier/index files into a **new** self-contained Output. It preserves all logical
+rows, offsets, scope and research fingerprints; completed state returns to report generation only. Save that Output,
+then attach it instead of the old ancestors and return to `MODE='extract'`. Consolidation is all-or-nothing and
+requires the complete retained state to fit one Output and the session budget. It does not checkpoint midway through
+compaction. If it cannot fit, retain the original lineage and validate external cloud materialization before
+continuing; multi-Output unlimited storage is not implemented or assumed.
+
+Checkpoint schema is now **v2**. Old v1 checkpoints from the earlier PR implementation are intentionally rejected;
+there is no force-resume or automatic migration. Regenerate fixture/sample lineages with the reviewed code Input.
+
 A local checkpoint is durable only within the running machine. It becomes a cross-session recovery point after
 Kaggle successfully saves the Output. An unexpected session loss can require replay from the last saved version;
 this design cannot promise zero lost computation before that save. Long runs should use Save & Run All with explicit
@@ -311,7 +368,7 @@ rather than representing a partial result as fully verified.
 | `a2_io.py` | Protocol compatibility, hashes, MID normalization and lexical RDF parsing. |
 | `a2_graph.py` | Disk-backed frontier planning, deduplication, two-hop extraction and schema/CVT validation. |
 | `a2_time.py` | Date normalization and evidence-based assignment. |
-| `a2_extract.py` | Source verification, run/main/CLI, checkpoint/export, offline reassignment and notebook orchestration. |
+| `a2_extract.py` | Source verification, run/main/CLI, resource budgets, checkpoint/export, reassignment, consolidation and notebook/benchmark orchestration. |
 | `a2_kaggle.ipynb` | The single user-facing notebook for all sessions; configuration, setup, core invocation and display. |
 
 Only `indexed_gzip` is new relative to A0's runtime dependencies. The RDF parser is record-based and keeps lexical
@@ -332,6 +389,22 @@ python -m unittest discover -s source/tests -v
 The current protocol intentionally has no machine-readable A2 settings yet. `read_protocol()` requires exactly one
 fenced block whose language is `a2-settings`, containing JSON. It errors before starting a real run when that block
 is missing. Tests create their own temporary fixture protocols; no fixture settings are a production fallback.
+
+[a2-settings.proposed.json](a2-settings.proposed.json) contains the complete proposed block for review, **not an
+active protocol configuration**. It intentionally keeps `review_status: pending`; `mapping.revision: null` makes it
+non-runnable until real provenance is recorded. Do not paste it into protocol unchanged or flip a flag as a substitute
+for independent review.
+
+| Proposal item | Review / verification status |
+| --- | --- |
+| Nine relations, hops, direction and timestamp/normalization rules | Agreed in discussion; still need alignment/review in the protocol. No new research values in this PR. |
+| `type_expansion: terminal` | Explicit teammate-review proposal, not an approved production traversal default. |
+| `cvt_routes: []` | No actual dump/schema routes verified here. Empty means none configured, not that CVTs are absent; full runs refuse unresolved observed target representations. Add only evidence-backed reviewed routes. |
+| Dump revision | Previously inspected HF revision pinned in the proposal; verify that this is the version imported into Kaggle. |
+| Dump SHA-256 | Publisher-reported compressed hash; no independent whole-dump computation in this review. Runtime must verify actual bytes. |
+| Mapping SHA-256/member hash | Previously observed bytes as recorded above; reverify mounted archive/member. |
+| Mapping revision | Unknown; deliberately `null`. Record a real upstream revision or reviewed immutable source identity before enabling execution. |
+
 The independently reviewed block must contain:
 
 | Key | Contract |
@@ -385,6 +458,9 @@ Kaggle capacity. The sample must validate them against the actual account/enviro
 `checkpoint.json`; a final `manifest.json` appears only after assignment and count verification. The whole original
 compressed source is verified again on resume; this costs sequential compressed I/O but does not redo extraction.
 
+The notebook also exposes checkpoint cadence/time, raw shard size, scratch and metadata reserves as execution-only
+settings. These may change on compatible resume; they are recorded in outputs and do not alter scope or date rules.
+
 `recompute(evidence_root, output, settings, parents=...)` in `a2_extract.py` runs assignment from saved evidence alone.
 It never opens the dump or mapping. It requires completed extraction, matching source provenance, sufficient saved
 dependencies, and a new output directory; new rules cannot force-resume the old extraction lineage. It writes a
@@ -407,7 +483,9 @@ CSV/JSON. File names are technical choices, not protocol parameters.
 | `date_stats.csv` | Counts/fractions by relation, date_source and original precision, including their joint distribution. |
 | `timestamp_report.json` | Date ranges, interval forms, invalid/ambiguous values, multiple candidates and missing reasons. |
 | `summary.json` | Mapping/fact/node counts, phase progress, source accounting, runtime, RAM, disk and resource settings. |
-| `benchmark.json` | Observed sample runtime, record visits, RAM and directory size; not a full-run estimate or Kaggle sign-off. The actual benchmark still needs saved/restored Kaggle runs and a review report. |
+| `benchmark.json` | Sample record visits/sec; per-unit throughput against retained count; accumulated checkpoint, index build/export/import/seek and source/ancestor checksum timings; sampled RSS/disk/file peaks and execution settings. Not a full-run estimate or Kaggle sign-off. |
+| `unresolved_cvt_facts.csv` | Per-instance unresolved target RDF paths, with original subject/predicate/object and CVT identity; retained raw evidence stays in `records/`. An incomplete sample must not disguise these as resolved semantic facts. |
+| `comparison.json` | Benchmark comparison of exact logical multisets in mapping, physical records, assignments and candidates, including duplicate counts; packaging hashes may differ. |
 | `manifest.json` | Final successful-run provenance and artifact hashes; no self-hash. Paused runs use checkpoint manifests, not a final success manifest. |
 | `run_status.json`, `next_session.md` | Running/paused/failed/complete, current phase, recovery details and exact next-session instructions. |
 
@@ -484,6 +562,33 @@ on pause/failure. Recompute assignments from saved evidence with dump/network ac
 NULL reasons, source/precision metadata and statistics with the original assignment.
 
 ### Resource Benchmark
+
+Use **the same** `a2_kaggle.ipynb`; no copied extraction cells or additional notebook is needed:
+
+1. Resolve the configuration/source prerequisites above, attach versioned raw/code Inputs, select CPU, and set
+   `MODE='benchmark'`. Keep finite `BENCHMARK_SIZES` (defaults 100,000 and 500,000) and compare
+   `BENCHMARK_CADENCES=(1,10)` with the same processing batch settings. `PARENT_ROOTS=[]` starts independent profiles.
+   Each `n<size>_c<cadence>/` has normal checkpoint/summary/manifest/benchmark outputs. If all profiles cannot fit one
+   session/Output, use fewer finite profiles per execution; do not interpret a quota stop as completion.
+2. Run a continuous finite profile with `MAX_WORK_UNITS=None`; save its Output. Separately start the same finite
+   profile with a small positive `MAX_WORK_UNITS`, save its paused Output, attach it as Input in a fresh session,
+   set `PARENT_ROOTS` to that lineage's mounted profile roots (or auto-discover when unambiguous), and remove the
+   limit. Keep `MODE='benchmark'` and the same size/cadence/assignment layout. Several continuations may be needed.
+   Use distinct Output roots; do not accidentally discover the continuous run as the resumed run's parent.
+3. Attach both completed profile roots plus their ancestors. Set `MODE='compare'`, `COMPARISON_ROOTS` to those two
+   roots and use a new `OUTPUT_ROOT`. `comparison.json` must report `equal: true`; it compares logical multisets,
+   including duplicate counts, rather than requiring identical Parquet packaging. Record scope, source hashes and
+   settings with the comparison. Also exercise `MODE='consolidate'` then resume with **only** its saved Output.
+4. Inspect each `benchmark.json`: `record_visits_per_second` includes session verification/index/SQL overhead;
+   `processing_samples` records per-unit seconds, visits and cumulative retained records. Calculate unit visits/sec
+   against retained size to detect slowdown. `timings` separates source checksum, checkpoint validation (including
+   ancestor hashes), processing batches, index build/export/import/seek and checkpoint work. Counters accumulate
+   across committed sessions; a replayed uncommitted attempt is not authoritative processed work.
+5. Record sampled RSS including children, scratch/output/combined disk peaks and Output file peaks, plus final bytes
+   and file count. A one-second sample is an observed lower bound, not a guaranteed instantaneous OS peak.
+   Checkpoint timing includes index build/export/hash and pre-publication admission; it excludes the final atomic
+   JSON replacement itself. Time Kaggle Output save/mount externally: repository code cannot observe these actions.
+   Validate actual file/attachment quotas, disk free space and the 300-second closing reserve before production.
 
 Run bounded, explicitly labeled real-source samples after source verification, in addition to fixtures. Record byte
 ranges and avoid interpreting an RDF prefix as representative KG/date coverage. Exercise musical facts, CVT/evidence

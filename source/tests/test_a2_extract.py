@@ -1,6 +1,7 @@
 """Check A2 against hand-computed RDF graphs and interrupted executions."""
 
 import copy
+import errno
 from datetime import datetime, timezone
 import gzip
 import io
@@ -10,6 +11,8 @@ import subprocess
 import random
 import sys
 import tempfile
+import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -255,6 +258,270 @@ class A2Tests(unittest.TestCase):
         self.assertEqual(artist[2:7], (NS + "m.artist", 1, epoch(2000, 12, 31), "direct", "year"))
         self.assertEqual(next(row[3] for row in rows if row[2] == NS + "m.second"), 2)
 
+    def test_cvt_resolution_is_per_instance_and_path(self):
+        rules = fixture_rules()
+        rules["cvt_routes"] = [{"relation": "music.recording.artist", "entry": "music.recording.artist",
+                                "exit": "test.credit.artist", "cvt_type": "test.credit",
+                                "from": "test.credit.from", "to": None, "mode": "relation",
+                                "filters": {"test.credit.role": "m.performer"}}]
+        lines = [literal("test.credit", "freebase.type_hints.mediator", "true", "boolean"),
+                 literal("test.other", "freebase.type_hints.mediator", "true", "boolean"),
+                 resource("music.recording.artist", "type.property.expected_type", "test.credit"),
+                 resource("test.credit.artist", "type.property.schema", "test.credit"),
+                 resource("test.credit.role", "type.property.schema", "test.credit"),
+                 resource("test.credit.from", "type.property.schema", "test.credit"),
+                 resource("test.credit.from", "type.property.expected_type", "type.datetime")]
+        for name in ("good", "bad_type", "bad_nonmediator", "missing_exit", "bad_role", "literal_exit", "literal_entry"):
+            cvt = "m." + name
+            entry = (literal("m.seed", "music.recording.artist", NS + cvt, "") if name == "literal_entry"
+                     else resource("m.seed", "music.recording.artist", cvt))
+            type_id = "test.nonmediator" if name == "bad_nonmediator" else (
+                "test.other" if name == "bad_type" else "test.credit")
+            lines += [entry, resource(cvt, "type.object.type", type_id),
+                      resource(cvt, "test.credit.role", "m.wrong" if name == "bad_role" else "m.performer"),
+                      literal(cvt, "test.credit.from", "2000", "gYear")]
+            if name != "missing_exit":
+                lines.append(literal(cvt, "test.credit.artist", "m.artist", "") if name == "literal_exit"
+                             else resource(cvt, "test.credit.artist", "m.artist"))
+        lines.append(resource("m.outside", "test.references", "m.bad_type"))
+        self.dump.write_bytes(b"".join(reversed(lines)))
+        self.execute(settings=self.settings(rules), batch_rows=4)
+        report = json.loads((self.root / "result/timestamp_report.json").read_text())
+        self.assertEqual(report["unresolved_cvt_facts"], 6)
+        self.assertFalse(report["evidence_complete_within_scope"])
+        self.assertEqual(len(self.assignments(self.root / "result")), 1)
+        with duckdb.connect() as db:
+            paths = [str(path) for path in (self.root / "result/records").glob("*.parquet")]
+            count = db.execute("SELECT count(*) FROM read_parquet(?) WHERE p=? AND o=?", [
+                paths, NS + "test.references", NS + "m.bad_type"]).fetchone()[0]
+            self.assertEqual(count, 1)
+
+    def test_incoming_cvt_and_temporal_dependency_beyond_graph_boundary(self):
+        rules = fixture_rules()
+        rules["cvt_routes"] = [{"relation": "music.recording.artist", "entry": "music.recording.artist",
+                                "exit": "test.credit.artist", "cvt_type": "test.credit",
+                                "from": None, "to": None, "mode": "relation", "filters": {}}]
+        lines = [literal("test.credit", "freebase.type_hints.mediator", "true", "boolean"),
+                 resource("music.recording.artist", "type.property.expected_type", "test.credit"),
+                 resource("test.credit.artist", "type.property.schema", "test.credit"),
+                 resource("m.credit", "type.object.type", "test.credit"),
+                 resource("m.other", "music.recording.artist", "m.credit"),
+                 resource("m.credit", "test.credit.artist", "m.seed"),
+                 resource("m.track", "music.release_track.recording", "m.other"),
+                 resource("m.track", "music.release_track.release", "m.release"),
+                 resource("music.release_track.recording", "type.property.expected_type", "music.recording"),
+                 resource("music.release_track.release", "type.property.expected_type", "music.release"),
+                 literal("m.release", "music.release.release_date", "1998", "gYear")]
+        self.dump.write_bytes(b"".join(lines))
+        self.execute(settings=self.settings(rules), batch_rows=3)
+        row = self.assignments(self.root / "result")[0]
+        self.assertEqual(row[:4], (NS + "m.other", NS + "music.recording.artist", NS + "m.seed", 1))
+        self.assertEqual(row[4:7], (epoch(1998, 12, 31), "entity_existence", "year"))
+
+    def test_checkpoint_cadence_reduces_index_exports_without_changing_results(self):
+        self.dump = self.root / "source.gz"
+        self.dump.write_bytes(gzip.compress(b"".join(self.graph_fixture()), mtime=0))
+        settings = self.settings()
+        self.execute("frequent", settings=settings, checkpoint_batches=1, batch_rows=2)
+        self.execute("grouped", settings=settings, checkpoint_batches=10, batch_rows=2)
+        self.assertEqual(self.assignments(self.root / "frequent"), self.assignments(self.root / "grouped"))
+        states = [json.loads((self.root / name / "checkpoint.json").read_text()) for name in ("frequent", "grouped")]
+        self.assertGreater(states[0]["timings"]["index_export"]["count"],
+                           states[1]["timings"]["index_export"]["count"] * 2)
+        self.assertEqual(states[0]["timings"].get("index_import", {}).get("count", 0), 0)
+        self.assertGreater(len(list((self.root / "frequent/records").glob("*.parquet"))),
+                           len(list((self.root / "grouped/records").glob("*.parquet"))))
+
+    def test_output_admission_pauses_without_publishing_oversized_part(self):
+        self.dump.write_bytes(b"".join(self.graph_fixture()))
+        settings = self.settings()
+        self.execute(settings=settings, max_batches=1, checkpoint_batches=1)
+        previous = self.root / "result/checkpoint.json"
+        new_output = self.root / "limited"
+        original = a2.RunBudget.publish_file
+
+        def reject_records(budget, staged, relative, reserve_index=True):
+            if Path(relative).parts[0] == "records":
+                raise a2.ResourceLimit("Injected measured Output admission failure")
+            return original(budget, staged, relative, reserve_index)
+
+        with patch.object(a2.RunBudget, "publish_file", new=reject_records):
+            result = self.execute("limited", settings=settings, resume=previous, checkpoint_batches=1)
+        self.assertEqual(result["status"], "paused")
+        self.assertEqual(a2.discover_checkpoint([self.root / "result", new_output]), new_output / "checkpoint.json")
+        saved = json.loads((new_output / "checkpoint.json").read_text())
+        self.assertEqual(saved["elapsed_seconds"], result["total_seconds"])
+        self.assertFalse(list(new_output.glob("records/*.parquet")))
+        self.assertFalse((new_output / "manifest.json").exists())
+        recovered = self.execute("recovered", settings=settings, resume=new_output / "checkpoint.json",
+                                 parents=[self.root / "result", new_output])
+        self.assertEqual((recovered["facts"], recovered["dated"]), (11, 8))
+
+    def test_cvt_route_type_must_itself_be_a_mediator(self):
+        rules = fixture_rules()
+        rules["cvt_routes"] = [{"relation": "music.recording.artist", "entry": "music.recording.artist",
+                                "exit": "test.credit.artist", "cvt_type": "test.credit",
+                                "from": None, "to": None, "mode": "relation", "filters": {}}]
+        self.dump.write_bytes(b"".join([
+            literal("test.other", "freebase.type_hints.mediator", "true", "boolean"),
+            resource("music.recording.artist", "type.property.expected_type", "test.credit"),
+            resource("test.credit.artist", "type.property.schema", "test.credit"),
+            resource("m.credit", "type.object.type", "test.credit"),
+            resource("m.credit", "type.object.type", "test.other"),
+            resource("m.seed", "music.recording.artist", "m.credit"),
+            resource("m.credit", "test.credit.artist", "m.artist")]))
+        settings = self.settings(rules)
+        self.execute(settings=settings)
+        report = json.loads((self.root / "result/timestamp_report.json").read_text())
+        self.assertEqual((report["facts"], report["unresolved_cvt_facts"]), (0, 1))
+        reviewed_fixture = dict(settings, review_status="reviewed")
+        with self.assertRaisesRegex(ValueError, "Unresolved target CVT"):
+            a2.run(self.dump, self.mapping, self.root / "fixture_full", reviewed_fixture,
+                   reserve_seconds=0, session_seconds=120, batch_rows=5)
+        self.assertFalse((self.root / "fixture_full/manifest.json").exists())
+
+    def test_disk_full_during_copy_removes_partial_part_and_resumes(self):
+        self.dump.write_bytes(b"".join(self.graph_fixture()))
+        settings = self.settings()
+        self.execute(settings=settings, max_batches=1, checkpoint_batches=1)
+        original = a2.shutil.copyfile
+
+        def fail_copy(source, destination):
+            if "records" in Path(destination).parts:
+                Path(destination).write_bytes(b"partial")
+                raise OSError(errno.ENOSPC, "Injected disk full during copy")
+            return original(source, destination)
+
+        with patch.object(a2.shutil, "copyfile", side_effect=fail_copy):
+            paused = self.execute("disk_full", settings=settings,
+                                  resume=self.root / "result/checkpoint.json", checkpoint_batches=1)
+        self.assertEqual(paused["status"], "paused")
+        self.assertFalse(list((self.root / "disk_full").glob("records/*")))
+        resumed = self.execute("recovered", settings=settings, resume=self.root / "disk_full/checkpoint.json",
+                               parents=[self.root / "result"])
+        self.assertEqual((resumed["facts"], resumed["dated"]), (11, 8))
+
+    def test_incoming_wrong_role_cvt_is_unresolved(self):
+        rules = fixture_rules()
+        rules["cvt_routes"] = [{"relation": "music.recording.artist", "entry": "music.recording.artist",
+                                "exit": "test.credit.artist", "cvt_type": "test.credit",
+                                "from": None, "to": None, "mode": "relation",
+                                "filters": {"test.credit.role": "m.performer"}}]
+        self.dump.write_bytes(b"".join([
+            literal("test.credit", "freebase.type_hints.mediator", "true", "boolean"),
+            resource("music.recording.artist", "type.property.expected_type", "test.credit"),
+            resource("test.credit.artist", "type.property.schema", "test.credit"),
+            resource("test.credit.role", "type.property.schema", "test.credit"),
+            resource("m.credit", "type.object.type", "test.credit"),
+            resource("m.other", "music.recording.artist", "m.credit"),
+            resource("m.credit", "test.credit.artist", "m.seed"),
+            resource("m.credit", "test.credit.role", "m.wrong")]))
+        self.execute(settings=self.settings(rules), batch_rows=2)
+        report = json.loads((self.root / "result/timestamp_report.json").read_text())
+        self.assertEqual((report["facts"], report["unresolved_cvt_facts"]), (0, 1))
+
+    def test_custom_entry_route_does_not_hide_unmatched_instances(self):
+        rules = fixture_rules()
+        rules["cvt_routes"] = [{"relation": "music.recording.artist", "entry": "test.recording.credit",
+                                "exit": "test.credit.artist", "cvt_type": "test.credit",
+                                "from": None, "to": None, "mode": "relation", "filters": {}}]
+        self.dump.write_bytes(b"".join([
+            literal("test.credit", "freebase.type_hints.mediator", "true", "boolean"),
+            resource("test.recording.credit", "type.property.expected_type", "test.credit"),
+            resource("test.credit.artist", "type.property.schema", "test.credit"),
+            resource("m.credit", "type.object.type", "test.credit"),
+            resource("m.seed", "test.recording.credit", "m.credit"),
+            resource("m.credit", "test.credit.artist", "m.artist"),
+            resource("m.seed", "test.recording.credit", "m.missing"),
+            resource("m.missing", "type.object.type", "test.credit")]))
+        self.execute(settings=self.settings(rules))
+        report = json.loads((self.root / "result/timestamp_report.json").read_text())
+        self.assertEqual((report["facts"], report["unresolved_cvt_facts"]), (1, 1))
+
+    def test_resource_admission_counts_files_index_scratch_and_free_space(self):
+        output, scratch = self.root / "output", self.root / "scratch"
+        output.mkdir()
+        scratch.mkdir()
+        execution = dict(session_seconds=120, reserve_seconds=5, max_output_bytes=1000,
+                         max_output_files=16, max_scratch_bytes=500, output_reserve_bytes=100)
+        budget = a2.RunBudget(output, scratch, execution, time.monotonic())
+        (output / "existing").write_bytes(b"x" * 100)
+        budget.index_reserve = 200
+        with self.assertRaisesRegex(a2.ResourceLimit, "byte budget"):
+            budget.check_capacity(601, 1)
+        for index in range(3):
+            (output / str(index)).touch()
+        with self.assertRaisesRegex(a2.ResourceLimit, "file budget"):
+            budget.check_capacity(1, 1)
+        execution["max_output_files"] = 30
+        (scratch / "spill").write_bytes(b"x" * 501)
+        with self.assertRaisesRegex(a2.ResourceLimit, "Scratch budget"):
+            budget.check_work()
+        (scratch / "spill").unlink()
+        with patch.object(a2.shutil, "disk_usage", return_value=SimpleNamespace(free=10)):
+            with self.assertRaisesRegex(a2.ResourceLimit, "free space"):
+                budget.check_capacity(1, 1)
+        budget.work_deadline = time.monotonic() - 1
+        with duckdb.connect() as db, a2.interruptible_work(db, budget):
+            with self.assertRaises(duckdb.InterruptException):
+                db.execute("SELECT sum(sin(i)) FROM range(1000000000000) t(i)")
+
+    def test_consolidation_is_self_contained_and_resumes_without_ancestors(self):
+        self.dump = self.root / "source.gz"
+        self.dump.write_bytes(gzip.compress(b"".join(self.graph_fixture()), mtime=0))
+        settings = self.settings()
+        self.execute("continuous", settings=settings)
+        self.execute("first", settings=settings, max_batches=1, checkpoint_batches=1)
+        self.execute("second", settings=settings, max_batches=1, checkpoint_batches=1,
+                     resume=self.root / "first/checkpoint.json")
+        original = (self.root / "second/checkpoint.json").read_bytes()
+        compact = self.root / "compact"
+        summary = a2.consolidate(self.root / "second/checkpoint.json", compact,
+                                 parents=[self.root / "first"], reserve_seconds=0, session_seconds=120)
+        self.assertTrue(summary["self_contained"])
+        state = json.loads((compact / "checkpoint.json").read_text())
+        for part in state["artifacts"] + [state["work"], state["index"]]:
+            self.assertTrue((compact / part["name"]).is_file())
+        self.assertEqual(state["offset"], json.loads(original)["offset"])
+        self.assertEqual((self.root / "second/checkpoint.json").read_bytes(), original)
+        resumed = self.execute("resumed", settings=settings, resume=compact / "checkpoint.json")
+        self.assertEqual(resumed["facts"], 11)
+        comparison = a2.compare_outputs(self.root / "continuous", self.root / "resumed",
+                                        self.root / "compare", parents=[compact])
+        self.assertTrue(comparison["equal"])
+        with self.assertRaises(a2.ResourceLimit):
+            a2.consolidate(compact / "checkpoint.json", self.root / "too_small",
+                           max_output_bytes=1, reserve_seconds=0, session_seconds=120)
+        self.assertTrue((compact / "checkpoint.json").is_file())
+        a2.consolidate(self.root / "continuous/checkpoint.json", self.root / "complete_compact",
+                       reserve_seconds=0, session_seconds=120)
+        with patch.object(a2, "scan_unit", side_effect=AssertionError("Completed phases must not rescan")):
+            final = self.execute("refinalized", settings=settings,
+                                 resume=self.root / "complete_compact/checkpoint.json")
+        self.assertEqual(final["facts"], 11)
+        with self.assertRaises(a2.ResourceLimit):
+            a2.compare_outputs(self.root / "continuous", self.root / "resumed", self.root / "limited_compare",
+                                parents=[compact], max_output_bytes=1)
+
+    def test_benchmark_matrix_resume_and_continuous_comparison(self):
+        self.dump.write_bytes(b"".join(self.graph_fixture()))
+        self.settings()
+        options = dict(code_root=ROOT, input_root=self.root, protocol=self.root / "protocol.md",
+                       dump=self.dump, mapping=self.mapping, sample_sizes=(10000,), checkpoint_cadences=(2,),
+                       batch_rows=5, assignment_partitions=2, reserve_seconds=0, session_seconds=120)
+        first = a2.benchmark_run(output=self.root / "bench_first", max_batches=1, **options)
+        self.assertEqual(first["status"], "paused")
+        second = a2.benchmark_run(output=self.root / "bench_second", **options)
+        self.assertTrue(second["benchmark_only"])
+        self.execute("continuous", batch_rows=7)
+        compared = a2.compare_outputs(self.root / "continuous", self.root / "bench_second/n10000_c2",
+                                      self.root / "compare", parents=[self.root / "bench_first/n10000_c2"])
+        self.assertTrue(compared["equal"])
+        metrics = json.loads((self.root / "bench_second/n10000_c2/benchmark.json").read_text())
+        self.assertIn("checkpoint_validation", metrics["timings"])
+        self.assertTrue(metrics["processing_samples"])
+        self.assertGreater(metrics["resource_peaks"]["scratch_bytes"], 0)
+
     def test_mapping_zip_integrity_and_invalid_rows(self):
         self.dump.write_bytes(b"".join(self.graph_fixture()))
         body = b"org_id\tfreebase_id\n001\t/m/seed\nbad\tnot-a-mid\n"
@@ -354,6 +621,34 @@ for cell in notebook['cells']:
 
 
 class ParsingTests(unittest.TestCase):
+    def test_reusable_decoder_preserves_read_ahead_and_reuses_full_index(self):
+        base = ROOT / "datasets/intermediate/a2"
+        base.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=base) as directory:
+            root = Path(directory)
+            data = random.Random(17).randbytes(8 * 1024 ** 2)
+            path = root / "source.gz"
+            path.write_bytes(gzip.compress(data, mtime=0))
+            state = {"compressed": True, "index": None, "offset": 0, "ancestors": []}
+            resolve = a2.artifact_resolver(root, [])
+            with patch.object(a2, "open_dump", wraps=a2.open_dump) as opening:
+                with a2.SourceDecoder(path, resolve) as decoder:
+                    for size in (1_100_003, 3_200_007, len(data) - 4_300_010):
+                        start = state["offset"]
+                        with decoder.at_checkpoint(state) as stream:
+                            self.assertEqual(stream.read(size), data[start:start + size])
+                            state["offset"] += size
+                            a2.commit_checkpoint(state, root, stream)
+                    index, exports = dict(state["index"]), state["timings"]["index_export"]["count"]
+                    state["offset"] = 0
+                    with decoder.at_checkpoint(state) as stream:
+                        self.assertEqual(stream.read(123_457), data[:123_457])
+                        state["offset"] = 123_457
+                        a2.commit_checkpoint(state, root, stream)
+                    self.assertEqual(state["index"], index)
+                    self.assertEqual(state["timings"]["index_export"]["count"], exports)
+                self.assertEqual(opening.call_count, 1)
+
     def test_exported_gzip_index_seeks_without_replaying_the_prefix(self):
         import indexed_gzip
 
