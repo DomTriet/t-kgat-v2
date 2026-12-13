@@ -50,14 +50,21 @@ def property_in_type(db, predicate, type_id):
 
 
 def make_edges(db, rules):
+    # The dump can store type hints on a schema MID rather than its named type IRI.
+    db.execute("""CREATE OR REPLACE TEMP TABLE mediator_types AS
+        SELECT s node FROM rdf WHERE p=? AND o='true' AND kind IN ('literal','bare')
+        UNION SELECT ? || replace(substr(identity.o,2),'/','.') FROM rdf identity
+        JOIN rdf hint ON identity.s=hint.s WHERE identity.p=? AND identity.kind='literal'
+        AND regexp_full_match(identity.o,'(/[A-Za-z0-9_]+)+')
+        AND hint.p=? AND hint.o='true' AND hint.kind IN ('literal','bare')""", [
+            NS + "freebase.type_hints.mediator", NS, NS + "type.object.id", NS + "freebase.type_hints.mediator"])
     db.execute("""CREATE OR REPLACE TEMP TABLE cvt_nodes AS SELECT DISTINCT instance.s node
-        FROM rdf instance JOIN rdf types ON instance.o=types.s
-        WHERE instance.p=? AND instance.kind='resource' AND types.p=? AND types.o='true'
+        FROM rdf instance JOIN mediator_types types ON instance.o=types.node
+        WHERE instance.p=? AND instance.kind='resource'
         UNION SELECT DISTINCT edge.o FROM rdf edge JOIN rdf expected ON edge.p=expected.s
-        JOIN rdf types ON expected.o=types.s
-        WHERE edge.kind='resource' AND expected.kind='resource' AND expected.p=? AND types.p=? AND types.o='true'""",
-               [TYPE, NS + "freebase.type_hints.mediator", NS + "type.property.expected_type",
-                NS + "freebase.type_hints.mediator"])
+        JOIN mediator_types types ON expected.o=types.node
+        WHERE edge.kind='resource' AND expected.kind='resource' AND expected.p=?""",
+               [TYPE, NS + "type.property.expected_type"])
     db.execute("""CREATE OR REPLACE TEMP TABLE events (
         h VARCHAR, p VARCHAR, t VARCHAR, cvt VARCHAR, from_predicate VARCHAR,
         to_predicate VARCHAR, route_id INTEGER, graph_edge BOOLEAN,
@@ -68,8 +75,7 @@ def make_edges(db, rules):
         schema_ok = db.execute("""SELECT count(*) FROM rdf WHERE s=? AND p=? AND o=? AND kind='resource'""",
                                [entry, NS + "type.property.expected_type", type_id]).fetchone()[0]
         schema_ok = schema_ok and property_in_type(db, exit_predicate, type_id)
-        schema_ok = schema_ok and db.execute("SELECT count(*) FROM rdf WHERE s=? AND p=? AND o='true'",
-                                            [type_id, NS + "freebase.type_hints.mediator"]).fetchone()[0]
+        schema_ok = schema_ok and db.execute("SELECT count(*) FROM mediator_types WHERE node=?", [type_id]).fetchone()[0]
         for predicate in route["filters"]:
             schema_ok = schema_ok and property_in_type(db, iri(predicate), type_id)
         if not schema_ok:
@@ -163,6 +169,11 @@ def plan_requests(db, rules):
                 NS + "music.release_track.recording", NS + "music.release_track.release",
                 NS + "music.recording.tracks", NS + "music.release_track.recording",
             ])
+    # Fetch schema-MID identity evidence and complete mediator descriptions, without model expansion.
+    db.execute("""INSERT INTO needed SELECT s,false FROM rdf WHERE p=? AND o='true'
+        UNION SELECT c.node,false FROM rdf edge JOIN cvt_nodes c ON edge.o=c.node
+        WHERE edge.kind='resource' AND edge.s IN (SELECT node FROM reached)""",
+               [NS + "freebase.type_hints.mediator"])
     # Resolve mediator identity even when its semantic exit has not been fetched yet.
     for route in rules["cvt_routes"]:
         db.execute("""INSERT INTO needed SELECT o,false FROM rdf

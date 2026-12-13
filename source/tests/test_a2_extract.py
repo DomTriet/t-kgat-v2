@@ -4,6 +4,7 @@ import copy
 import errno
 from datetime import datetime, timezone
 import gzip
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -25,6 +26,7 @@ sys.path.insert(0, str(ROOT / "source/data/extraction"))
 import a2_extract as a2
 from a2_io import ASSIGNMENT_MODES, NS, SUPPORTED_RULES, file_hash, normalize_mid, read_protocol
 from a2_io import parse_record
+from a2_io import download_sources
 from a2_time import normalize_date
 
 
@@ -192,7 +194,9 @@ class A2Tests(unittest.TestCase):
         output = self.root / "result"
         before = {path.name: path.read_bytes() for path in output.glob("*.json")}
         changed = copy.deepcopy(settings)
-        changed["rules"]["type_expansion"] = "unrestricted"
+        changed["rules"]["cvt_routes"] = [{"relation": "music.recording.artist", "entry": "test.credit",
+                                          "exit": "test.artist", "cvt_type": "test.credit",
+                                          "from": None, "to": None, "mode": "relation", "filters": {}}]
         with self.assertRaisesRegex(ValueError, "research rules"):
             self.execute(settings=changed, resume=output / "checkpoint.json")
         self.dump.write_bytes(self.dump.read_bytes() + b"# changed\n")
@@ -537,19 +541,143 @@ class A2Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "member checksum"):
             self.execute("bad_member", settings=settings)
 
-    def test_current_protocol_and_unreviewed_full_run_are_blocked(self):
+    def test_reviewed_protocol_and_missing_or_unreviewed_configuration(self):
+        approved = read_protocol()
+        self.assertEqual(approved["review_status"], "reviewed")
+        self.assertEqual(approved["rules"]["type_expansion"], "terminal")
+        mapping = approved["sources"]["mapping"]
+        self.assertEqual(mapping["revision"], "sha256:" + mapping["sha256"])
+        missing = self.root / "missing.md"
+        missing.write_text("No A2 settings here.", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "a2-settings"):
-            read_protocol()
+            read_protocol(missing)
         self.dump.write_bytes(b"".join(self.graph_fixture()))
         with self.assertRaisesRegex(ValueError, "reviewed"):
             a2.run(self.dump, self.mapping, self.root / "blocked", self.settings())
         self.assertFalse((self.root / "blocked").exists())
+
+    def test_content_revision_terminal_rule_and_source_size_guards(self):
+        self.dump.write_bytes(b"".join(self.graph_fixture()))
+        settings = self.settings()
+        settings["sources"]["mapping"]["revision"] = "sha256:" + settings["sources"]["mapping"]["sha256"]
+        path = self.root / "revision.md"
+
+        def write_settings():
+            path.write_text("```a2-settings\n" + json.dumps(settings) + "\n```\n", encoding="utf-8")
+
+        write_settings()
+        valid = read_protocol(path)
+        a2.verify_sources(self.dump, self.mapping, valid)
+        settings["sources"]["mapping"]["revision"] = "sha256:" + "0" * 64
+        write_settings()
+        with self.assertRaisesRegex(ValueError, "content revision"):
+            read_protocol(path)
+        settings["sources"]["mapping"] = valid["sources"]["mapping"]
+        settings["rules"]["type_expansion"] = "unrestricted"
+        write_settings()
+        with self.assertRaisesRegex(ValueError, "reviewed rule is terminal"):
+            read_protocol(path)
+        valid["sources"]["dump"]["bytes"] = self.dump.stat().st_size + 1
+        with self.assertRaisesRegex(ValueError, "byte size mismatch"):
+            a2.verify_sources(self.dump, self.mapping, valid)
+
+    def test_original_source_download_checks_bytes_hash_cache_and_disk(self):
+        with self.assertRaisesRegex(ValueError, "outside saved Notebook Output"):
+            download_sources({}, Path("/kaggle/working/raw"))
+        self.dump.write_bytes(gzip.compress(b"".join(self.graph_fixture()), mtime=0))
+        tsv = self.mapping.read_bytes()
+        self.mapping = self.root / "mapping.zip"
+        with zipfile.ZipFile(self.mapping, "w") as archive:
+            archive.writestr("item_links.tsv", tsv)
+        settings = self.settings()
+        settings["sources"]["mapping"].update(member="item_links.tsv", member_sha256=hashlib.sha256(tsv).hexdigest())
+        payloads = {name: path.read_bytes() for name, path in (("dump", self.dump), ("mapping", self.mapping))}
+        for name in payloads:
+            settings["sources"][name].update(url=f"https://fixture.invalid/{name}", bytes=len(payloads[name]))
+
+        def response(request, timeout):
+            body = payloads[request.full_url.rsplit("/", 1)[-1]]
+            stream = io.BytesIO(body)
+            stream.headers = {"Content-Length": str(len(body))}
+            return stream
+
+        with patch("a2_io.urllib.request.urlopen", side_effect=response) as opening:
+            paths = download_sources(settings, self.root / "raw_scratch", reserve_bytes=100)
+            a2.verify_sources(paths["dump"], paths["mapping"], settings)
+            download_sources(settings, self.root / "raw_scratch")
+            self.assertEqual(opening.call_count, 2)
+        paths["dump"].write_bytes(b"corrupt cache")
+        with self.assertRaisesRegex(ValueError, "Cached dump checksum"):
+            download_sources(settings, self.root / "raw_scratch")
+        with patch("a2_io.urllib.request.urlopen", side_effect=response), patch("a2_io.shutil.disk_usage",
+                return_value=SimpleNamespace(free=0)):
+            with self.assertRaisesRegex(ValueError, "Insufficient scratch disk"):
+                download_sources(settings, self.root / "no_disk")
+        payloads["dump"] = b"x" * len(payloads["dump"])
+        with patch("a2_io.urllib.request.urlopen", side_effect=response):
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                download_sources(settings, self.root / "bad_download")
+        self.assertFalse(list((self.root / "bad_download").rglob("*.download")))
+        self.assertFalse(list((self.root / "bad_download").rglob("*.gz")))
+
+    def test_schema_mid_identity_resolves_cvt_without_inventing_target_relations(self):
+        lines = [resource("m.seed", "music.recording.artist", "m.artist"),
+                 literal("m.seed", "music.recording.date", "2000", "gYear"),
+                 resource("m.seed", "music.recording.contributions", "m.credit"),
+                 resource("music.recording.contributions", "type.property.expected_type", "music.track_contribution"),
+                 resource("m.credit", "type.object.type", "music.track_contribution"),
+                 resource("m.credit", "music.track_contribution.contributor", "m.backing"),
+                 resource("m.credit", "music.track_contribution.role", "m.role"),
+                 resource("m.outside", "test.reference", "m.credit"),
+                 literal("m.03zf72x", "type.object.id", "/music/track_contribution", ""),
+                 literal("m.03zf72x", "freebase.type_hints.mediator", "true", "boolean")]
+        self.dump.write_bytes(b"".join(reversed(lines)))
+        summary = self.execute(batch_rows=2)
+        self.assertEqual((summary["facts"], summary["dated"]), (1, 1))
+        paths = [str(path) for path in (self.root / "result/records").glob("*.parquet")]
+        with duckdb.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM read_parquet(?) WHERE s=? OR o=?",
+                                       [paths, NS + "m.credit", NS + "m.credit"]).fetchone()[0], 5)
+            self.assertEqual(db.execute("SELECT count(*) FROM read_parquet(?) WHERE s=? AND p=?", [
+                paths, NS + "m.03zf72x", NS + "type.object.id"]).fetchone()[0], 1)
+
+    def test_explicit_cvt_route_uses_schema_mid_identity_for_mediator_flag(self):
+        rules = fixture_rules()
+        rules["cvt_routes"] = [{"relation": "music.recording.artist", "entry": "music.recording.artist",
+                                "exit": "test.credit.artist", "cvt_type": "test.credit",
+                                "from": "test.credit.from", "to": None, "mode": "relation", "filters": {}}]
+        self.dump.write_bytes(b"".join([
+            literal("m.schema", "freebase.type_hints.mediator", "true", "boolean"),
+            literal("m.schema", "type.object.id", "/test/credit", ""),
+            resource("music.recording.artist", "type.property.expected_type", "test.credit"),
+            resource("test.credit.artist", "type.property.schema", "test.credit"),
+            resource("test.credit.from", "type.property.schema", "test.credit"),
+            resource("test.credit.from", "type.property.expected_type", "type.datetime"),
+            resource("m.seed", "music.recording.artist", "m.credit"),
+            resource("m.credit", "type.object.type", "test.credit"),
+            resource("m.credit", "test.credit.artist", "m.artist"),
+            literal("m.credit", "test.credit.from", "2001", "gYear")]))
+        self.execute(settings=self.settings(rules), batch_rows=2)
+        row = self.assignments(self.root / "result")[0]
+        self.assertEqual(row[4:7], (epoch(2001, 12, 31), "direct", "year"))
+
+    def test_concatenated_gzip_members_cross_rdf_record_boundaries(self):
+        raw = b"".join(self.graph_fixture())
+        split = raw.index(b"music.recording.artist") + 7
+        self.dump = self.root / "source.gz"
+        self.dump.write_bytes(gzip.compress(raw[:split], mtime=0) + gzip.compress(raw[split:], mtime=0))
+        settings = self.settings()
+        paused = self.execute("first", settings=settings, max_batches=1, checkpoint_batches=1, batch_rows=3)
+        self.assertEqual(paused["status"], "paused")
+        final = self.execute("second", settings=settings, resume=self.root / "first/checkpoint.json", batch_rows=2)
+        self.assertEqual((final["facts"], final["dated"]), (11, 8))
 
     def test_code_bundle_contains_code_provenance_and_no_data(self):
         path = a2.package_code(self.root / "code.zip")
         with zipfile.ZipFile(path) as archive:
             self.assertIn("source/data/extraction/a2_kaggle.ipynb", archive.namelist())
             self.assertIn("knowledge/protocol.md", archive.namelist())
+            self.assertIn("knowledge/docs/a2-kaggle-guide.md", archive.namelist())
             self.assertFalse(any(name.startswith("datasets/") for name in archive.namelist()))
             metadata = json.loads(archive.read("code_revision.json"))
             self.assertEqual(metadata["code_hashes"], a2.code_hashes())
@@ -593,7 +721,7 @@ class A2Tests(unittest.TestCase):
             "INPUT_ROOT": str(self.root), "CODE_ROOT": str(ROOT),
             "PROTOCOL_PATH": str(self.root / "protocol.md"), "DUMP_PATH": str(self.dump),
             "MAPPING_PATH": str(self.mapping), "OUTPUT_ROOT": str(self.root / "book_first"),
-            "SAMPLE_ROWS": 10000, "MAX_WORK_UNITS": 2, "BATCH_ROWS": 8,
+            "SAMPLE_ROWS": 10000, "MAX_WORK_UNITS": 2, "BATCH_ROWS": 8, "MODE": "extract",
             "ASSIGNMENT_PARTITIONS": 2, "RESERVE_SECONDS": 0, "SESSION_SECONDS": 120,
         }
         script = """

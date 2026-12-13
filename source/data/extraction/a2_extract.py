@@ -64,6 +64,7 @@ class RunBudget:
         output_size = output_bytes(self.resource_root)
         scratch_size = output_bytes(self.scratch)
         files = sum(path.is_file() for path in self.resource_root.rglob("*"))
+        raw_bytes = (self.execution.get("source_preparation") or {}).get("raw_source_bytes", 0)
         process = psutil.Process()
         rss = process.memory_info().rss
         for child in process.children(recursive=True):
@@ -74,7 +75,8 @@ class RunBudget:
         with self.peak_lock:
             peaks = self.peaks
             for name, value in (("output_bytes", output_size), ("scratch_bytes", scratch_size),
-                                ("total_disk_bytes", output_size + scratch_size), ("output_files", files),
+                                ("raw_source_bytes", raw_bytes),
+                                ("total_disk_bytes", output_size + scratch_size + raw_bytes), ("output_files", files),
                                 ("rss_bytes", rss)):
                 peaks[name] = max(peaks.get(name, 0), value)
         return output_size, files, scratch_size
@@ -148,6 +150,8 @@ def verify_sources(dump, mapping, settings, deadline=None):
     for name, path in (("dump", Path(dump)), ("mapping", Path(mapping))):
         expected = settings["sources"][name]
         before = path.stat()
+        if expected.get("bytes") is not None and before.st_size != expected["bytes"]:
+            raise ValueError(f"{name} source byte size mismatch")
         digest = file_hash(path, deadline=deadline)
         after = path.stat()
         if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
@@ -212,6 +216,9 @@ def package_code(output, protocol=ROOT / "knowledge/protocol.md"):
         for path in MODULES:
             archive.write(path, path.relative_to(ROOT).as_posix())
         archive.write(protocol, "knowledge/protocol.md")
+        for name in ("a2-spec.md", "a2-kaggle-guide.md", "a2-source-audit.md"):
+            path = ROOT / "knowledge/docs" / name
+            archive.write(path, path.relative_to(ROOT).as_posix())
         archive.writestr("code_revision.json", json.dumps(metadata, indent=2) + "\n")
     temporary.replace(output)
     return output
@@ -654,7 +661,7 @@ def run(dump, mapping, output, settings, *, resume=None, parents=(), batch_rows=
         max_rows=None, assignment_partitions=16, batch_bytes=64 * 1024 ** 2,
         max_output_bytes=18_000_000_000, max_output_files=400, checkpoint_batches=10,
         checkpoint_seconds=600, shard_bytes=256 * 1024 ** 2, max_scratch_bytes=8_000_000_000,
-        output_reserve_bytes=32 * 1024 ** 2, scratch_root=None):
+        output_reserve_bytes=32 * 1024 ** 2, scratch_root=None, source_preparation=None):
     started = time.monotonic()
     if batch_rows <= 0 or batch_bytes <= 0 or assignment_partitions <= 0:
         raise ValueError("Batch sizes and assignment partitions must be positive")
@@ -699,7 +706,7 @@ def run(dump, mapping, output, settings, *, resume=None, parents=(), batch_rows=
                  "max_output_bytes": max_output_bytes, "max_output_files": max_output_files,
                  "checkpoint_batches": checkpoint_batches, "checkpoint_seconds": checkpoint_seconds,
                  "shard_bytes": shard_bytes, "max_scratch_bytes": max_scratch_bytes,
-                 "output_reserve_bytes": output_reserve_bytes, **layout}
+                 "output_reserve_bytes": output_reserve_bytes, "source_preparation": source_preparation, **layout}
     deadline = started + session_seconds - reserve_seconds
     units = 0
     temporary_root = (Path(scratch_root) if scratch_root else
@@ -1063,7 +1070,8 @@ def compare_outputs(left, right, output, parents=(), memory_limit="4GB", session
 def find_one(root, filename):
     paths = list(Path(root).rglob(filename))
     if len(paths) != 1:
-        raise ValueError(f"Expected one {filename}; configure its exact Input path, found {len(paths)}")
+        raise ValueError(f"Expected one {filename}; configure its exact Input path, found {len(paths)}. "
+                         "Attach original compressed bytes, or use notebook RAW_SOURCE_MODE='scratch_download'.")
     return paths[0]
 
 
@@ -1073,7 +1081,7 @@ def notebook_run(*, code_root, input_root, output, dump=None, mapping=None, prot
                  assignment_partitions=16, max_output_bytes=18_000_000_000, max_output_files=400,
                  notebook_started=None, checkpoint_batches=10, checkpoint_seconds=600,
                  shard_bytes=256 * 1024 ** 2, max_scratch_bytes=8_000_000_000,
-                 output_reserve_bytes=32 * 1024 ** 2, scratch_root=None):
+                 output_reserve_bytes=32 * 1024 ** 2, scratch_root=None, source_preparation=None):
     settings = read_protocol(protocol or Path(code_root) / "knowledge/protocol.md")
     if sample_rows is None and not full_run_enabled:
         raise ValueError("Full extraction is disabled until research review and Kaggle sample benchmark pass")
@@ -1116,7 +1124,7 @@ def notebook_run(*, code_root, input_root, output, dump=None, mapping=None, prot
                max_output_files=max_output_files, checkpoint_batches=checkpoint_batches,
                checkpoint_seconds=checkpoint_seconds, shard_bytes=shard_bytes,
                max_scratch_bytes=max_scratch_bytes, output_reserve_bytes=output_reserve_bytes,
-               scratch_root=scratch_root)
+               scratch_root=scratch_root, source_preparation=source_preparation)
 
 
 def main():

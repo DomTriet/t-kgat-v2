@@ -4,7 +4,9 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import time
+import urllib.request
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -59,8 +61,8 @@ def validate_rules(rules):
             raise ValueError(f"Unsupported A2 research rule: {key}; update and review the implementation")
     if rules.get("timestamp_rules") != ASSIGNMENT_MODES:
         raise ValueError("Unsupported A2 relation/timestamp rules")
-    if rules.get("type_expansion") not in ("terminal", "unrestricted"):
-        raise ValueError("The type-expansion review decision must be explicit")
+    if rules.get("type_expansion") != "terminal":
+        raise ValueError("Unsupported A2 type expansion; the reviewed rule is terminal")
     if not isinstance(rules.get("cvt_routes"), list):
         raise ValueError("Explicit cvt_routes are required, even when the list is empty")
     for route in rules["cvt_routes"]:
@@ -89,13 +91,81 @@ def read_protocol(path=ROOT / "knowledge/protocol.md"):
     validate_rules(settings["rules"])
     for name in ("dump", "mapping"):
         source = settings["sources"][name]
-        if not source.get("url") or not source.get("revision"):
+        if (not isinstance(source.get("url"), str) or not source["url"]
+                or not isinstance(source.get("revision"), str) or not source["revision"]):
             raise ValueError(f"Missing {name} source URL or revision")
         if not re.fullmatch(r"[0-9a-f]{64}", source.get("sha256", "")):
             raise ValueError(f"Missing or invalid {name} SHA-256")
+        if source["revision"].startswith("sha256:") and source["revision"] != "sha256:" + source["sha256"]:
+            raise ValueError(f"{name} content revision does not match its SHA-256")
+        if "bytes" in source and (type(source["bytes"]) is not int or source["bytes"] <= 0):
+            raise ValueError(f"Invalid {name} source byte size")
     settings["protocol_sha256"] = file_hash(path)
     settings["rules_sha256"] = value_hash(settings["rules"])
     return settings
+
+
+def download_sources(settings, directory, *, deadline=None, reserve_bytes=0):
+    """Fetch original source bytes to scratch; extraction still verifies them independently."""
+    directory = Path(directory).resolve()
+    if directory.is_relative_to(Path("/kaggle/working").resolve()):
+        raise ValueError("Original sources must stay outside saved Notebook Output")
+    directory.mkdir(parents=True, exist_ok=True)
+    paths = {}
+    filenames = {"dump": "freebase-rdf-latest.gz", "mapping": "lastfm-links-recbole.zip"}
+    for name, filename in filenames.items():
+        source = settings["sources"][name]
+        folder = directory / source["sha256"]
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / filename
+        if path.exists():
+            if file_hash(path, deadline=deadline) != source["sha256"]:
+                raise ValueError(f"Cached {name} checksum mismatch; preserve it and choose a fresh scratch directory")
+            paths[name] = path
+            continue
+        url = source["url"]
+        drive = re.fullmatch(r"https://drive\.google\.com/file/d/([^/]+)/view", url)
+        if drive:
+            url = f"https://drive.usercontent.google.com/download?id={drive[1]}&export=download&confirm=t"
+        request = urllib.request.Request(url, headers={"Accept-Encoding": "identity"})
+        temporary = path.with_suffix(path.suffix + ".download")
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response, temporary.open("wb") as stream:
+                length = response.headers.get("Content-Length")
+                expected_size = source.get("bytes")
+                if expected_size and length and int(length) != expected_size:
+                    raise ValueError(f"{name} download size differs from protocol")
+                required = expected_size or (int(length) if length else None)
+                if required is None:
+                    raise ValueError(f"{name} download needs a known size for disk admission")
+                if shutil.disk_usage(directory).free < required + reserve_bytes:
+                    raise ValueError(f"Insufficient scratch disk for original {name} plus processing reserve")
+                digest, size = hashlib.sha256(), 0
+                last_log = time.monotonic()
+                while True:
+                    if deadline is not None and time.monotonic() >= deadline:
+                        raise TimeoutError("Source download exhausted the session processing budget")
+                    block = response.read(1024 ** 2)
+                    if not block:
+                        break
+                    if size + len(block) > required:
+                        raise ValueError(f"{name} download exceeded its declared size")
+                    if shutil.disk_usage(directory).free < len(block) + reserve_bytes:
+                        raise ValueError(f"Scratch disk reserve reached during {name} download")
+                    stream.write(block)
+                    digest.update(block)
+                    size += len(block)
+                    if time.monotonic() - last_log >= 30:
+                        print(f"Downloading original {name}: {size:,}/{required:,} bytes", flush=True)
+                        last_log = time.monotonic()
+                if size != required or digest.hexdigest() != source["sha256"]:
+                    raise ValueError(f"{name} download size/checksum mismatch")
+            temporary.replace(path)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+        paths[name] = path
+    return paths
 
 
 def normalize_mid(value):

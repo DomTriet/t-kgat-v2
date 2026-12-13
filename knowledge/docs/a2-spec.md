@@ -1,31 +1,23 @@
 # A2: Freebase Extraction and Timestamp Assignment
 
-Status: implementation and local fixture tests available; research/protocol review and a real Kaggle benchmark are
-still pending. No full-dump extraction has been run.
-
-This document records the A2 decisions agreed with the author, identifies the remaining review proposal, and selects
-an implementation design. [protocol.md](../protocol.md), especially sections 3, 4, 7 and 9, remains the research source
-of truth. It is still DRAFT v0. This specification does not amend it or mark these decisions as protocol **[FIXED]**.
-The protocol changes listed below need independent review and incorporation before the production A2 run; code must
-not silently substitute this document for missing protocol settings. No interaction window or model score is needed.
+Status: both authors approved the A2 research rules on 2026-12-13, and section 3 of
+[protocol.md](../protocol.md) contains the reviewed executable configuration. Local fixture tests and bounded
+[source/schema inspection](a2-source-audit.md) are available; the actual Kaggle benchmark/save-resume checks remain
+pending. No full-dump extraction has been run. See the [step-by-step Kaggle guide](a2-kaggle-guide.md).
 
 ## Decision Status
 
 | Category | Meaning in this document |
 | --- | --- |
-| Agreed | Confirmed by the author in the A2 discussion; pending incorporation into the protocol. |
-| Review proposal | Not yet an approved research setting; explicitly identified below. |
-| Technical decision | Execution/storage choices that must preserve the agreed facts and timestamp rules. Resource controls can change following benchmarks without changing the research scope. |
+| Confirmed research rule | Both authors' sign-off is recorded in protocol section 3 and the section 9 parameter table. |
+| Verified source identity | Mapping ZIP/member hashes were recomputed; the pinned dump manifest/LFS digest was cross-checked. Actual full source bytes must still pass runtime validation. |
+| CVT evidence | Actual schema/instance observations are documented in the source audit. No target/direct-date CVT route has met all checks, so none is enabled; unresolved candidates are retained and reported. |
+| Technical decision | Execution/storage choices preserve the approved scope and timestamps; benchmark controls can change without redefining research rules. |
 
-**Agreed:** use the full mapping, nine original KGAT Last-FM relations, two semantic hops in both directions,
-schema-confirmed CVT handling, extraction plus timestamp assignment, the date rules below, and Kaggle Notebook Output
-as the input to subsequent sessions. Keep undated facts. Do not apply temporal cutoffs in A2.
-
-**Review proposal:** retain `common.topic.notable_types` facts, but do not use a shared type node to discover other
-entities. For example, `recording A -> musical recording type <- recording B` must not introduce B solely through
-that path. B can still be reached independently through other allowed paths or already be a seed. This changes
-traversal, not the fact's timestamp rule, which is always NULL. The production run must record the reviewed choice;
-the implementation must not silently enable the proposal or silently run unrestricted type expansion instead.
+Keep notable_types facts with NULL timestamps and terminal type traversal. A shared type node must not introduce
+other entities. Entities independently reached through another permitted path remain eligible. No interaction
+window, model score or pruning threshold is selected by A2. The rest of the protocol remains DRAFT v0; A2 sign-off
+neither freezes unrelated open parameters nor opens the model test gate.
 
 ## Scope
 
@@ -75,7 +67,7 @@ All namespaces below abbreviate `http://rdf.freebase.com/ns/`.
 4. Where schema confirms a mediated relation, crossing its CVT counts as one semantic hop. Preserve every RDF edge
    in that relation's representation, its CVT identity, and the schema evidence for the interpretation. RDF edge count
    and semantic hop count must be separate fields.
-5. Apply the reviewed `notable_types` traversal choice explicitly. The review proposal above must not erase a type
+5. Apply the reviewed `notable_types` traversal choice explicitly. This traversal rule must not erase a type
    fact incident to an independently reached entity, nor prevent an entity reached by another allowed path.
 6. Do not cap neighbors, sample facts, filter by entity popularity or prune rare relations to meet resource limits.
 
@@ -117,7 +109,7 @@ The [reference ontology](https://raw.githubusercontent.com/dki-lab/GrailQA/main/
 [release](https://github-wiki-see.page/m/freebase-schema/freebase/wiki/music-release) descriptions support these
 property interpretations. They do not establish their coverage in the selected dump; check the dump itself.
 
-| ID / rule_id | Target relation | Fallback after exact relation/event evidence | Fallback date_source and meaning |
+| ID / rule family | Target relation | Fallback after exact relation/event evidence | Fallback date_source and meaning |
 | --- | --- | --- | --- |
 | 0 / `notable_types_null` | `common.topic.notable_types` | Always NULL. | `none`; no temporal assignment for classification. |
 | 1 / `recording_release` | `music.recording.releases` | `t -> music.release.release_date`, else NULL. Never substitute a different release of h. | `semantic_inferred`; release-event proxy for this membership. |
@@ -199,12 +191,17 @@ the account's upload/storage limits and that Kaggle exposes the original Gzip by
 
 The [Kaggle Dataset documentation](https://www.kaggle.com/docs/datasets) describes **Remote Files**: create a
 Dataset from a public URL, with Kaggle fetching the bytes directly. Use the pinned Hugging Face `resolve/<revision>/`
-URL in [a2-settings.proposed.json](a2-settings.proposed.json), rather than downloading to Windows and uploading again.
+URL in the protocol's reviewed `a2-settings` block, rather than downloading to Windows and uploading again.
 The connector can also be attempted for the public mapping download URL. Drive confirmation redirects, this
 particular 32 GB import, and preservation of the compressed file have **not** been verified in the account.
 Kaggle documents archive unpacking; inspect the resulting Input and verify the original compressed SHA-256 before
 using it. Do not silently recompress an unpacked file, substitute another snapshot, or store the dump in saved Output.
-If Remote Files cannot preserve/import it, stop at this prerequisite and validate another cloud-to-cloud transport.
+If Remote Files cannot preserve/import it, use the notebook's explicit `RAW_SOURCE_MODE='scratch_download'`
+fallback. It downloads the exact protocol sources outside saved Output, checks size/hash during transfer, and still
+requires normal runner/member verification. Actual scratch free space must accommodate source bytes plus processing
+reserve; otherwise it stops. Scratch is ephemeral, so fresh sessions may repeat the 32 GB download. No local raw
+transfer or new data-source choice is involved. Preparation time is recorded separately in execution settings;
+it consumes the notebook session budget but is outside the runner's records/sec denominator.
 
 Keep the 32.2 GB dump out of Notebook Output: Kaggle currently documents a 20 GB output allowance. Record the raw
 Input's immutable version and full-file verification result. Verify bytes before first extraction; a matching name
@@ -225,6 +222,14 @@ on session restoration. Keep the largest committed `index_coverage` and reuse th
 later scan is inside its coverage. It uses
 4 MiB seek-point spacing and 128 KiB compressed/read-ahead buffers. A fixture larger than the spacing verifies both
 the recovered bytes and that importing the index avoids reading the entire processed prefix again.
+
+The source audit found that type-hint flags may live on schema MIDs. Fetch the complete descriptions of explicit
+positive-flag schema MIDs to retain `type.object.id`, then join these identities to named type IRIs. Retain that
+identity evidence as RDF rather than synthesizing hint triples. Relevant mediator objects linked from reached
+entities get full supporting descriptions and incoming links, even when no semantic target route is enabled.
+This may add a dependency pass; it does not add model relations or authorize role/date inference. Release-track
+membership is supported by actual expected-type/property checks; absence of a mediator flag is never a positive
+CVT assertion. See the source audit for the verified paths and rejected interpretations.
 
 ### Phases and Dependency Completion
 
@@ -386,26 +391,17 @@ python -m pip install -r source/data/extraction/requirements-a2.txt
 python -m unittest discover -s source/tests -v
 ```
 
-The current protocol intentionally has no machine-readable A2 settings yet. `read_protocol()` requires exactly one
-fenced block whose language is `a2-settings`, containing JSON. It errors before starting a real run when that block
-is missing. Tests create their own temporary fixture protocols; no fixture settings are a production fallback.
+The protocol now contains one `a2-settings` JSON block with `review_status: reviewed`. It is the sole active
+configuration; the former proposed JSON copy has been removed. `read_protocol()` rejects missing/unsupported
+settings, non-terminal traversal and a `sha256:` content revision that differs from its declared digest. Source
+sizes and full archive/member hashes are still validated on actual Inputs before extraction/resume.
 
-[a2-settings.proposed.json](a2-settings.proposed.json) contains the complete proposed block for review, **not an
-active protocol configuration**. It intentionally keeps `review_status: pending`; `mapping.revision: null` makes it
-non-runnable until real provenance is recorded. Do not paste it into protocol unchanged or flip a flag as a substitute
-for independent review.
+The mapping revision is its independently verified archive SHA-256 because no immutable upstream revision was
+provided. The dump revision is pinned; its expected compressed hash was verified against manifest and LFS metadata,
+not computed over the complete dump during this local audit. `cvt_routes: []` enables no unverified target/date path;
+it is not a claim that CVTs are absent. See [source audit](a2-source-audit.md) for the evidence and limitations.
 
-| Proposal item | Review / verification status |
-| --- | --- |
-| Nine relations, hops, direction and timestamp/normalization rules | Agreed in discussion; still need alignment/review in the protocol. No new research values in this PR. |
-| `type_expansion: terminal` | Explicit teammate-review proposal, not an approved production traversal default. |
-| `cvt_routes: []` | No actual dump/schema routes verified here. Empty means none configured, not that CVTs are absent; full runs refuse unresolved observed target representations. Add only evidence-backed reviewed routes. |
-| Dump revision | Previously inspected HF revision pinned in the proposal; verify that this is the version imported into Kaggle. |
-| Dump SHA-256 | Publisher-reported compressed hash; no independent whole-dump computation in this review. Runtime must verify actual bytes. |
-| Mapping SHA-256/member hash | Previously observed bytes as recorded above; reverify mounted archive/member. |
-| Mapping revision | Unknown; deliberately `null`. Record a real upstream revision or reviewed immutable source identity before enabling execution. |
-
-The independently reviewed block must contain:
+The reviewed block has this implementation contract:
 
 | Key | Contract |
 | --- | --- |
@@ -414,7 +410,7 @@ The independently reviewed block must contain:
 | `sources.mapping` | `url`, `revision`, archive/TSV `sha256`; for a ZIP, explicit `member` and `member_sha256`. |
 | `rules.timestamp_rules` | The nine exact relation names mapped respectively to `null`, `release_tail`, `recording_head`, `recording_head`, `recording_head`, `relation_only`, `recording_head`, `relation_only`, `recording_head`. |
 | Other `rules` fields | `hops: 2`, `direction: both`, `cvt_hop: schema_semantic`, `timezone: UTC`, `date_only: end_of_day`, `partial_dates: period_end`, `multiple_dates: earliest_same_semantics`, `entity_life_fallback: false`, `recording_date: music.recording.date`, `release_date: music.release.release_date`. |
-| `rules.type_expansion` | Explicit review decision: `terminal` for the proposal above, or `unrestricted` if that is what the authors review. No implementation default decides this. |
+| `rules.type_expansion` | Approved value `terminal`; other traversal values are incompatible with this implementation/protocol. |
 | `rules.cvt_routes` | Explicit list, including an empty list when no paths are verified. Each route names `relation`, `entry`, `exit`, `cvt_type`, nullable `from`/`to`, `mode` (`relation` or supporting `event`) and a `filters` dictionary of exact role predicate/resource pairs. Properties/types must be verified in the retained schema. |
 
 The accepted contract is checked, not merged with hidden research defaults. Unknown rule fields or unsupported values
@@ -422,7 +418,7 @@ require implementation/review work. A full run cannot complete with unresolved t
 retain and report unresolved paths rather than inventing relation dates. Date-only Unix values follow the agreed
 UTC end-of-day convention, not the machine timezone.
 
-After the reviewed protocol configuration exists, a local sample can use:
+With the reviewed protocol and verified original local files, a finite sample can use:
 
 ```powershell
 python source/data/extraction/a2_extract.py --dump datasets/raw/freebase-rdf-latest.gz --mapping datasets/raw/lastfm-links-recbole.zip --max-rows 100000 --output datasets/intermediate/a2/sample_01
@@ -434,20 +430,20 @@ supported. Keep `--max-rows` and `--assignment-partitions` identical within a li
 budgets can change. Source, research, protocol, code or incompatible layout/index changes fail before output mutation.
 Completed outputs are never overwritten.
 
-To prepare a code-only Input for Kaggle without pushing an unreviewed branch:
+To prepare a code-only Input for Kaggle from the PR commit:
 
 ```powershell
 python source/data/extraction/a2_extract.py --package-code datasets/intermediate/a2/a2-code.zip
 ```
 
-This bundles the four modules, notebook, requirements and the supplied protocol, with Git commit/dirty state and
+This bundles the four modules, notebook, requirements, A2 guides/audit and the supplied protocol, with Git commit/dirty state and
 code/protocol hashes in `code_revision.json`. It does not include data and does not create/upload a Kaggle Dataset.
 When .git is absent on Kaggle, the final manifest validates and uses that revision metadata. File hashes identify
 the actual code even when the recorded Git commit is the base of uncommitted A2 work.
 
 Import `source/data/extraction/a2_kaggle.ipynb` into Kaggle and attach the code snapshot and verified raw Inputs. If
 uploading the code ZIP, ensure Kaggle exposes its repository directory tree; configure `CODE_ROOT` if discovery is
-ambiguous. Configure Input paths or use unique-file discovery, then Run All. The notebook defaults to a sample and
+ambiguous. Configure Input paths or use unique-file discovery, then Run All. The notebook defaults to a finite sample benchmark and
 disables full extraction. For continuation attach the saved Output and every referenced ancestor; the same notebook
 discovers a unique latest checkpoint, rejects divergent runs, and skips completed work. No per-session source edits
 are needed. A completed Input is verified and displayed without redoing extraction.
@@ -458,8 +454,12 @@ Kaggle capacity. The sample must validate them against the actual account/enviro
 `checkpoint.json`; a final `manifest.json` appears only after assignment and count verification. The whole original
 compressed source is verified again on resume; this costs sequential compressed I/O but does not redo extraction.
 
-The notebook also exposes checkpoint cadence/time, raw shard size, scratch and metadata reserves as execution-only
+The notebook also exposes raw transport, checkpoint cadence/time, raw shard size, scratch and metadata reserves as execution-only
 settings. These may change on compatible resume; they are recorded in outputs and do not alter scope or date rules.
+For scratch downloads, `source_preparation.raw_source_bytes` is the measured source-copy size. Resource peaks report
+it separately and include it in total writable-session disk usage; `scratch_bytes` remains processing scratch only.
+Read-only attached Input size is not charged to writable Output. Preparation seconds are outside runner throughput
+and are added once per notebook execution when estimating total cost, including multi-profile benchmarks.
 
 `recompute(evidence_root, output, settings, parents=...)` in `a2_extract.py` runs assignment from saved evidence alone.
 It never opens the dump or mapping. It requires completed extraction, matching source provenance, sufficient saved
@@ -468,7 +468,7 @@ separate `reassignment.json` with parent and rule/artifact hashes.
 
 ## Outputs and Statistics
 
-The proposed layout is under `datasets/intermediate/a2/<run>/`; large data are partitioned Parquet and reports are
+The output layout is under `datasets/intermediate/a2/<run>/`; large data are partitioned Parquet and reports are
 CSV/JSON. File names are technical choices, not protocol parameters.
 
 | Artifact | Contents |
@@ -529,8 +529,8 @@ Use a small hand-checkable RDF fixture and mapping, generated inside tests rathe
 
 - Both directions, a shared neighbor, duplicate RDF records, multiple seeds reaching the same fact, two-hop boundary
   edges, unreachable entities and a chain beyond the allowed scope.
-- A type hub: keep its target facts and verify the proposed non-expansion behavior independently of reachability by
-  other paths; also make the unrestricted alternative observable for teammate review.
+- A type hub: retain its target facts and verify terminal traversal independently of reachability by other paths;
+  reject an incompatible non-terminal protocol value.
 - A schema-confirmed CVT representing one semantic hop but multiple RDF edges, complete roles/from/to fields, another
   event with the same participant, a CVT without dates and an unconfirmed mediator path.
 - Source rows reordered so that schema, dates and membership appear before or after their references. Output must
@@ -622,26 +622,16 @@ claim a duration, number of seven-hour sessions, GPU speedup or deadline guarant
 - Unsupported or ambiguous dates retain their lexical evidence and an error/NULL reason. Recording/release proxies
   and end-of-period normalization do not establish when knowledge entered Freebase. G1 semantic checks still apply.
 
-## Protocol Delta for Teammate Review
+## Protocol Alignment and Remaining Execution Checks
 
-| Location | Required clarification/change; not applied by this document |
-| --- | --- |
-| Section 3 / section 9 | Full mapping, window independence, nine target relations, two semantic hops in both directions, and schema-confirmed CVT interpretation. |
-| Section 3 / section 9 | The explicit proposal to keep notable_types but forbid expansion through shared type nodes; record the review decision. |
-| Section 3 / section 9 | Exact relation rules, recording-date/release fallbacks, canonical/versions relation-evidence-only rule and unconditional notable_types NULL. |
-| Section 3 / section 9 | UTC Unix time, partial-date/end-of-day conventions, same-meaning minima and interval handling. |
-| Section 3.5 | Source/precision/provenance breakdowns supplement the existing per-relation time check. |
-| Section 7.7 | Replace the birth/career-start proxy description with the agreed recording-based rules and their limitations. |
-| Sections 4 and 11 | Clarify that assigned event/entity dates are proxies for fact validity, not observations of when a fact entered Freebase; retain G1 semantic checks. |
+The authors' confirmed A2 scope, terminal type traversal, relation/date rules, UTC/provenance conventions and
+content-addressed mapping revision are incorporated into protocol sections 3, 7.7 and 9. The protocol remains an
+unfrozen draft for unrelated decisions. No advisor-fixed rule, interaction window or model evaluation gate changes.
+New CVT target/date routes still require actual schema/instance/semantic evidence and an explicit protocol update.
 
-Existing protocol behavior stays in force: provenance before extraction; separate coverage rates; undated facts
-retained in downstream temporal variants; no minimum coverage threshold; no model/test results in A2; independent
-review and one topic per PR. There is no frozen tag to amend at present. If a tag exists when a later change is made,
-follow the repository's notes/new-tag process. Do not freeze or edit the protocol automatically from this spec.
-
-Remaining execution prerequisites are the teammate's type-traversal review, protocol alignment, verified raw Input
-availability, actual schema/path validation, and passing the sample tests/benchmark. Unavailable direct-date paths
-yield NULL where the agreed rules have no fallback; they are not a reason to invent temporal evidence.
+Remaining execution checks are original raw-byte availability, complete runtime source verification, representative
+Kaggle sample measurements and an actual saved-Output continuation. Unavailable direct-date paths leave NULL where
+the fixed rules have no fallback. A prefix success is not full-graph coverage or permission to launch full extraction.
 
 ## Technical References
 
