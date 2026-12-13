@@ -98,7 +98,43 @@ class A2Tests(unittest.TestCase):
                  literal("m.other", "music.recording.date", "2001-02-30"),
                  literal("m.release3", "music.release.release_date", "2002", "gYear"),
                  literal("m.artist", "people.person.date_of_birth", "1950", "gYear")]
-        return dates + [resource(*edge) for edge in edges] + [b"broken RDF\n", b"\xff\n"]
+        return (dates + [resource(*edge) for edge in edges]
+                + [literal("m.seed", "type.object.name", "Fake Flowers R.I.P. #3", ""),
+                   b"broken RDF\n", b"\xff\n"])
+
+    def test_rdf_literal_punctuation_is_not_a_comment(self):
+        values = [
+            ('Fake Flowers R.I.P. #3', 'Fake Flowers R.I.P. #3'),
+            ('A . # comment-looking text', 'A . # comment-looking text'),
+            ('A.#3', 'A.#3'),
+            (r'A \"quoted . # title\"', 'A "quoted . # title"'),
+        ]
+        suffixes = [("", "", ""), ("@en", "", "en"), ("@en-GB", "", "en-GB"),
+                    ('^^<http://www.w3.org/2001/XMLSchema#string>',
+                     'http://www.w3.org/2001/XMLSchema#string', "")]
+        for encoded, value in values:
+            for suffix, datatype, language in suffixes:
+                for comment in ("", ' # Real comment. # "unclosed'):
+                    with self.subTest(value=encoded, suffix=suffix, comment=comment):
+                        raw = (f'<{NS}m.seed>\t<{NS}type.object.name>\t'
+                               f'"{encoded}"{suffix}\t.{comment}\n').encode()
+                        self.assertEqual(parse_record(raw),
+                                         ((NS + "m.seed", NS + "type.object.name", value,
+                                           "literal", datatype, language), None))
+
+    def test_rdf_comments_preserve_other_terms_and_reject_malformed_literals(self):
+        for token, value, kind in ((f'<{NS}m.target#part>', NS + "m.target#part", "resource"),
+                                   ("_:target", "_:target", "resource"),
+                                   ("1.25", "1.25", "bare"), ("true", "true", "bare")):
+            with self.subTest(token=token):
+                raw = f'<{NS}m.seed> <{NS}test.value> {token} . # Comment. # trailing\n'.encode()
+                self.assertEqual(parse_record(raw),
+                                 ((NS + "m.seed", NS + "test.value", value, kind, "", ""), None))
+        for token in ('"unclosed . # text', '"ok"@en garbage', '"ok"^^<unclosed',
+                      '"ok"@', '"ok" "another literal"', r'"bad\q . # text"'):
+            with self.subTest(token=token):
+                raw = f'<{NS}m.seed> <{NS}test.value> {token} .\n'.encode()
+                self.assertEqual(parse_record(raw), (None, "invalid_rdf"))
 
     def assignments(self, root):
         files = list((root / "assignments").glob("*.parquet"))

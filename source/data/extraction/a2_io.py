@@ -182,10 +182,14 @@ def normalize_mid(value):
 # Parse individual RDF records without normalizing dates.
 IRI = r'<([^<>"{}|^`\x00-\x20]*)>'
 NODE = rf'(?:{IRI}|(_:[A-Za-z0-9_][A-Za-z0-9_.-]*))'
-RECORD = re.compile(rf'^\s*{NODE}\s+{IRI}\s+(.+?)\s*\.\s*(?:#.*)?$')
-LITERAL = re.compile(r'^"((?:[^"\\\r\n]|\\.)*)"(?:@([A-Za-z]+(?:-[A-Za-z0-9]+)*)|\^\^'
-                     + IRI + r')?$')
-BARE = re.compile(r'(?:true|false|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)$')
+LITERAL_TERM = (r'"((?:[^"\\\r\n]|\\.)*)"(?:@([A-Za-z]+(?:-[A-Za-z0-9]+)*)|\^\^'
+                + IRI + r')?')
+BARE_TERM = r'(?:true|false|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)'
+LITERAL = re.compile(rf'^{LITERAL_TERM}$')
+BARE = re.compile(rf'{BARE_TERM}$')
+OBJECT = rf'(?:{LITERAL_TERM}|{NODE}|{BARE_TERM})'
+# Match a complete object before recognizing a terminator or trailing comment.
+RECORD = re.compile(rf'^\s*{NODE}\s+{IRI}\s+({OBJECT})\s*\.\s*(?:#.*)?$')
 ESCAPES = {"t": "\t", "b": "\b", "n": "\n", "r": "\r", "f": "\f",
            '"': '"', "'": "'", "\\": "\\"}
 
