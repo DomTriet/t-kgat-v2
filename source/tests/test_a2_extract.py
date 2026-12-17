@@ -592,6 +592,15 @@ class A2Tests(unittest.TestCase):
             a2.run(self.dump, self.mapping, self.root / "blocked", self.settings())
         self.assertFalse((self.root / "blocked").exists())
 
+    def test_graph_planner_migration_accepts_only_immediately_previous_build(self):
+        current = a2.code_hashes()
+        self.assertTrue(a2.checkpoint_code_compatible(current))
+        legacy = dict(current)
+        legacy["a2_graph.py"] = a2.LEGACY_GRAPH_PLANNER_HASH
+        self.assertTrue(a2.checkpoint_code_compatible(legacy))
+        legacy["a2_io.py"] = "0" * 64
+        self.assertFalse(a2.checkpoint_code_compatible(legacy))
+
     def test_content_revision_terminal_rule_and_source_size_guards(self):
         self.dump.write_bytes(b"".join(self.graph_fixture()))
         settings = self.settings()

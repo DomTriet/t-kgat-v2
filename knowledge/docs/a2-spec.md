@@ -428,6 +428,9 @@ For an unfinished run, pass `--resume <previous-output>/checkpoint.json` and `--
 required parent. A new Output directory produces a delta; resuming the same unfinished local directory is also
 supported. Keep `--max-rows` and `--assignment-partitions` identical within a lineage. Batch sizes, memory and session
 budgets can change. Source, research, protocol, code or incompatible layout/index changes fail before output mutation.
+The query-planner optimization that replaces the previous bidirectional `OR` join is the sole explicit code migration:
+its immediately preceding code hash is accepted for checkpoint resume, and the resumed checkpoint records the new
+code hashes. Other code changes remain incompatible until separately reviewed and listed here.
 Completed outputs are never overwritten.
 
 To prepare a code-only Input for Kaggle from the PR commit:

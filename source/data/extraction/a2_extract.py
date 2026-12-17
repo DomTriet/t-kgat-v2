@@ -32,6 +32,11 @@ from a2_time import assign_partition, prepare_assignment
 CHECKPOINT_VERSION = 2
 MODULES = (tuple(Path(__file__).parent.glob("a2_*.py"))
            + (Path(__file__).with_name("a2_kaggle.ipynb"), Path(__file__).with_name("requirements-a2.txt")))
+# The only accepted legacy checkpoint is the immediately preceding build whose
+# graph planner used the semantically equivalent OR-join.  Keeping this
+# explicit, narrow migration allows S1-S7 lineage to resume after the query
+# optimization while still rejecting arbitrary or stale code bundles.
+LEGACY_GRAPH_PLANNER_HASH = "f82f0793c06a950fb63ece8ab97ef2a35f2a007d3ce1161a44bbe535c770c8d6"
 
 
 class ResourceLimit(RuntimeError):
@@ -183,6 +188,16 @@ def code_hashes():
     return {path.name: file_hash(path) for path in MODULES}
 
 
+def checkpoint_code_compatible(saved_hashes):
+    """Accept the current build or the one explicit graph-planner migration."""
+    current = code_hashes()
+    if saved_hashes == current:
+        return True
+    legacy = dict(current)
+    legacy["a2_graph.py"] = LEGACY_GRAPH_PLANNER_HASH
+    return saved_hashes == legacy
+
+
 def versions():
     return {"python": platform.python_version(), "duckdb": duckdb.__version__,
             "pandas": pd.__version__, "psutil": psutil.__version__,
@@ -285,7 +300,7 @@ def validate_checkpoint(state, source, settings, layout, resolve):
         raise ValueError("Checkpoint research rules are incompatible")
     if state.get("settings", {}).get("protocol_sha256") != settings["protocol_sha256"]:
         raise ValueError("Checkpoint protocol changed; review compatibility before continuation")
-    if state.get("layout") != layout or state.get("code_hashes") != code_hashes():
+    if state.get("layout") != layout or not checkpoint_code_compatible(state.get("code_hashes", {})):
         raise ValueError("Checkpoint code or execution layout is incompatible")
     if state.get("index_version") != indexed_gzip.__version__:
         raise ValueError("Checkpoint Gzip index version is incompatible")

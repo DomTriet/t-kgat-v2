@@ -113,13 +113,25 @@ def build_graph(db, rules):
     db.execute("CREATE OR REPLACE TEMP TABLE reached AS SELECT DISTINCT mid node, 0 depth, true expand FROM mapping")
     db.execute("CREATE OR REPLACE TEMP TABLE facts (h VARCHAR, p VARCHAR, t VARCHAR, hop INTEGER)")
     for depth in range(rules["hops"]):
-        condition = ("" if rules["type_expansion"] == "unrestricted"
-                     else f"AND (e.p<>{sql_text(NOTABLE)} OR n.node=e.h)")
+        # Split the bidirectional join into two equi-joins.  The previous
+        # ``n.node=e.h OR n.node=e.t`` join forced DuckDB to build a broad
+        # intermediate relation at full-dump scale.  The two branches retain
+        # the same terminal notable_types semantics while allowing hash joins
+        # on each endpoint.  DISTINCT over the union preserves self-loop and
+        # duplicate-edge behaviour of the original query.
+        incoming_condition = ("" if rules["type_expansion"] == "unrestricted"
+                              else f"AND e.p<>{sql_text(NOTABLE)}")
         db.execute(f"""CREATE OR REPLACE TEMP TABLE step AS
-            SELECT DISTINCT e.*, CASE WHEN n.node=e.h THEN e.t ELSE e.h END node,
-                CASE WHEN e.p={sql_text(NOTABLE)} AND n.node=e.h THEN false ELSE true END expand
-            FROM edges e JOIN reached n ON (n.node=e.h OR n.node=e.t)
-            WHERE n.depth=? AND n.expand {condition}""", [depth])
+            SELECT DISTINCT * FROM (
+                SELECT e.*, e.t node,
+                    CASE WHEN e.p={sql_text(NOTABLE)} THEN false ELSE true END expand
+                FROM edges e JOIN reached n ON n.node=e.h
+                WHERE n.depth=? AND n.expand
+                UNION ALL
+                SELECT e.*, e.h node, true expand
+                FROM edges e JOIN reached n ON n.node=e.t
+                WHERE n.depth=? AND n.expand {incoming_condition}
+            ) candidates""", [depth, depth])
         if rules["type_expansion"] == "unrestricted":
             db.execute("UPDATE step SET expand=true")
         db.execute("INSERT INTO facts SELECT h,p,t,? FROM step", [depth + 1])
