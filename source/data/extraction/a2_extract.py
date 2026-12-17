@@ -36,6 +36,7 @@ MODULES = (tuple(Path(__file__).parent.glob("a2_*.py"))
 # graph planner used the semantically equivalent OR-join.  Keeping this
 # explicit, narrow migration allows S1-S7 lineage to resume after the query
 # optimization while still rejecting arbitrary or stale code bundles.
+LEGACY_EXTRACT_HASH = "4aaf0a86bde864402600e9ff764e82ebeb12c89961da1861e9595d7ad608e03e"
 LEGACY_GRAPH_PLANNER_HASH = "f82f0793c06a950fb63ece8ab97ef2a35f2a007d3ce1161a44bbe535c770c8d6"
 
 
@@ -194,6 +195,7 @@ def checkpoint_code_compatible(saved_hashes):
     if saved_hashes == current:
         return True
     legacy = dict(current)
+    legacy["a2_extract.py"] = LEGACY_EXTRACT_HASH
     legacy["a2_graph.py"] = LEGACY_GRAPH_PLANNER_HASH
     return saved_hashes == legacy
 

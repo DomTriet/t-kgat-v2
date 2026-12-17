@@ -596,6 +596,7 @@ class A2Tests(unittest.TestCase):
         current = a2.code_hashes()
         self.assertTrue(a2.checkpoint_code_compatible(current))
         legacy = dict(current)
+        legacy["a2_extract.py"] = a2.LEGACY_EXTRACT_HASH
         legacy["a2_graph.py"] = a2.LEGACY_GRAPH_PLANNER_HASH
         self.assertTrue(a2.checkpoint_code_compatible(legacy))
         legacy["a2_io.py"] = "0" * 64
