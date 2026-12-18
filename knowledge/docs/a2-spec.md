@@ -269,11 +269,16 @@ prepare graph/temporal joins once per assignment session, rather than rebuilding
 assignment partition. Frontier planning still reads accumulated evidence, and the offset index is reconstructed on
 each session. These costs grow with retained data and must be measured; there is no claim of constant total cost.
 
-Start sample work with A0's resource conventions where applicable: batches of 100,000 rows, a 4 GB DuckDB budget and
-four threads. Also bound batch bytes for long RDF literals. Batch size, byte budget, index spacing, shard size,
+Start sample work with A0's resource conventions where applicable: batches of 100,000 rows and a 4 GB DuckDB budget.
+Use two DuckDB threads and disable insertion-order preservation to bound the working set on constrained Kaggle
+sessions; output ordering is not a research parameter and facts remain keyed and deduplicated deterministically.
+Also bound batch bytes for long RDF literals. Batch size, byte budget, index spacing, shard size,
 checkpoint interval, spill limit and output/time reserves are execution controls, to be measured and recorded rather
 than added as research parameters. Keep rebuildable DuckDB/spill state on scratch storage; preserve non-rebuildable
 frontiers, parts and indexes in Output. Monitor actual available space, not just the advertised allowance.
+
+This DuckDB tuning is a narrow, validated runtime migration: checkpoints from the immediately preceding Kaggle code
+bundle may resume, while checkpoints with any other source, rules, schema or module hash remain incompatible.
 
 DuckDB staging and spill, pending COPY files, and index export use scratch **outside** saved Output by default.
 Each finished file is measured and admitted before copying into Output, including byte/file headroom, estimated next

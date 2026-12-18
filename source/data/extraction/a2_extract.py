@@ -38,6 +38,10 @@ MODULES = (tuple(Path(__file__).parent.glob("a2_*.py"))
 # optimization while still rejecting arbitrary or stale code bundles.
 LEGACY_EXTRACT_HASH = "4aaf0a86bde864402600e9ff764e82ebeb12c89961da1861e9595d7ad608e03e"
 LEGACY_GRAPH_PLANNER_HASH = "f82f0793c06a950fb63ece8ab97ef2a35f2a007d3ce1161a44bbe535c770c8d6"
+# Runtime-only DuckDB tuning migration.  The research rules and serialized
+# evidence schema are unchanged, so checkpoints made by the immediately prior
+# Kaggle bundle may resume with the bounded DuckDB settings below.
+LEGACY_RUNTIME_TUNING_EXTRACT_HASH = "d83997ae7085abbd81c720c287873f48f5a0fc63cec95007db4df6a806c90ed"
 
 
 class ResourceLimit(RuntimeError):
@@ -190,14 +194,18 @@ def code_hashes():
 
 
 def checkpoint_code_compatible(saved_hashes):
-    """Accept the current build or the one explicit graph-planner migration."""
+    """Accept the current build or one explicit, semantics-preserving migration."""
     current = code_hashes()
     if saved_hashes == current:
         return True
     legacy = dict(current)
     legacy["a2_extract.py"] = LEGACY_EXTRACT_HASH
     legacy["a2_graph.py"] = LEGACY_GRAPH_PLANNER_HASH
-    return saved_hashes == legacy
+    if saved_hashes == legacy:
+        return True
+    runtime_tuned = dict(current)
+    runtime_tuned["a2_extract.py"] = LEGACY_RUNTIME_TUNING_EXTRACT_HASH
+    return saved_hashes == runtime_tuned
 
 
 def versions():
@@ -734,7 +742,9 @@ def run(dump, mapping, output, settings, *, resume=None, parents=(), batch_rows=
         with (duckdb.connect(str(Path(work) / "staging.duckdb")) as db,
               SourceDecoder(dump, resolve) as decoder, interruptible_work(db, budget)):
             db.execute("SET memory_limit=?", [memory_limit])
-            db.execute("SET threads=4")
+            # Keep DuckDB's working set bounded on Kaggle's constrained RAM.
+            db.execute("SET threads=2")
+            db.execute("SET preserve_insertion_order=false")
             db.execute("SET TimeZone='UTC'")
             db.execute("SET temp_directory=?", [str(Path(work) / "spill")])
             spill_limit = min(max_scratch_bytes, max(1, shutil.disk_usage(work).free - output_reserve_bytes))

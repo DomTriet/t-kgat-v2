@@ -601,6 +601,11 @@ class A2Tests(unittest.TestCase):
         self.assertTrue(a2.checkpoint_code_compatible(legacy))
         legacy["a2_io.py"] = "0" * 64
         self.assertFalse(a2.checkpoint_code_compatible(legacy))
+        runtime_tuned = dict(current)
+        runtime_tuned["a2_extract.py"] = a2.LEGACY_RUNTIME_TUNING_EXTRACT_HASH
+        self.assertTrue(a2.checkpoint_code_compatible(runtime_tuned))
+        runtime_tuned["a2_graph.py"] = "0" * 64
+        self.assertFalse(a2.checkpoint_code_compatible(runtime_tuned))
 
     def test_content_revision_terminal_rule_and_source_size_guards(self):
         self.dump.write_bytes(b"".join(self.graph_fixture()))
