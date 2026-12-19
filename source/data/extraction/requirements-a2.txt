@@ -1,0 +1,5 @@
+# indexed_gzip is required for persisted decoder indexes, not ordinary compressed byte offsets.
+duckdb>=1.4,<3
+pandas>=2.2,<4
+psutil>=5.9,<8
+indexed_gzip>=1.9,<2

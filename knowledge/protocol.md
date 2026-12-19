@@ -7,6 +7,7 @@ Every value or rule carries one label. A step that only describes what is done c
 - **[FIXED]** comes from the thesis notes or the advisor's remarks (15/11, 05/12, 08/12); changing it needs the advisor.
 - **[PROPOSED]** a concrete value or rule suggested here; both authors confirm or change it before the tag.
 - **[OPEN]** must be decided before the step named in section 9. It is never decided after seeing a score.
+- **[CONFIRMED]** records agreement by both authors; it does not freeze unrelated open protocol decisions.
 
 Section 9 gives each value a **Basis**: "convention" (common practice or the KGAT paper, not tested here) or "none yet" (a
 guess nobody has defended). Before the tag, both authors give each "none yet" a basis or accept it as a convention.
@@ -92,7 +93,7 @@ yet, so the thresholds are set only from the A0 distributions.
 
 ## 3. Knowledge graph (steps A2 and A3)
 
-1. **Source** [PROPOSED]. A Freebase RDF dump (snapshot recorded by file name and SHA-256) and a track-to-MID mapping
+1. **Source** [CONFIRMED, 2026-12-13]. A Freebase RDF dump (snapshot recorded by file name and SHA-256) and a track-to-MID mapping
    (upstream file and SHA-256 recorded). Both are provenance items required before the first run.
    Primary mapping archive: [lastfm-links-recbole.zip](https://drive.google.com/file/d/1SqoD1_3VgqjrsOo4TJfoR_AeKe_jHl6x/view)
    in the same shared data folder; approximately 1.2 million linked `item_id`–`freebase_id` entries are author-reported
@@ -117,6 +118,115 @@ yet, so the thresholds are set only from the A0 distributions.
    triples, the share that has a date, and the form of the date (for example full date, year and month, year only,
    interval).
 
+### A2 extraction and timestamp assignment [CONFIRMED, 2026-12-13]
+
+Both authors approved these A2 decisions, as reported by the author on 2026-12-13. This sign-off is specific to A2;
+it does not freeze this draft or open the model test gate. The implementation specification is [a2-spec.md](docs/a2-spec.md),
+with the [Kaggle guide](docs/a2-kaggle-guide.md) and [source/schema audit](docs/a2-source-audit.md) providing technical details.
+
+- Use the entire valid item-to-MID mapping, independently of A0/A1 interaction-window selection. Extract the nine
+  original KGAT Last-FM relations and their two semantic hops in both directions, preserving RDF direction.
+- Keep `common.topic.notable_types` facts, with `type_expansion: terminal`: do not discover other entities through a
+  shared type node. An entity independently reached through another allowed path remains eligible for expansion.
+- A schema-confirmed CVT relation is one semantic hop. Retain its full RDF description, incoming representation,
+  roles, raw from/to values and supporting triples. Do not guess paths, predicates, roles or dates. Auxiliary
+  predicates are evidence, not additional model relations. Complete time-evidence dependencies beyond graph boundaries.
+- Prefer a date of the exact relation/event only when participants, role and date semantics are verified. Then use
+  the following fixed fallback order. D(h) is `music.recording.date`; R(h) is the earliest release date among releases
+  proven to contain the exact recording h. Direct membership and schema-confirmed release-track membership are
+  evidence for R(h). Do not substitute an unrelated release or the date of an endpoint's birth/career start.
+
+| Relation / rule family | Fallback after verified exact relation/event time |
+| --- | --- |
+| `common.topic.notable_types` / `notable_types_null` | Always NULL, including when other entity dates exist. |
+| `music.recording.releases` / `recording_release` | `t -> music.release.release_date`, then NULL. |
+| `music.recording.artist` / `recording_artist` | D(h), then R(h), then NULL. |
+| `music.recording.engineer` / `recording_engineer` | D(h), then R(h), then NULL. |
+| `music.recording.producer` / `recording_producer` | D(h), then R(h), then NULL. |
+| `music.recording.canonical_version` / `canonical_relation_time_only` | NULL without time evidence for this exact relation; no endpoint-date proxy. |
+| `music.recording.song` / `recording_song` | D(h), then R(h), then NULL. |
+| `music.single.versions` / `version_relation_time_only` | NULL without time evidence for this exact relation; no endpoint-date proxy. |
+| `music.recording.featured_artists` / `recording_featured_artist` | D(h), then R(h), then NULL. |
+
+Use Unix seconds in UTC. Normalize year-only dates to year end and year-month dates to month end. Dates without a
+clock use 23:59:59 UTC; complete dates, including January 1, are preserved. Treat a complete date as a year placeholder
+only with source evidence. Preserve actual explicit datetime instants in UTC. Within one priority and meaning,
+choose the earliest valid date; never minimize across different meanings or priority levels. Retain both interval
+endpoints and use from only when it denotes the start of the exact relation/event, never to as a substitute.
+
+Keep raw dates, datatype, precision, source property/entity and all assignment evidence, with timestamp, date_source,
+date_semantics, rule_id and provenance. Sources distinguish `direct`, `semantic_inferred`, `entity_existence` and
+`none`: D(h) and release-tail dates are semantic proxies; the first-release R(h) fallback is an entity-existence proxy.
+These dates do not establish when knowledge first appeared in Freebase. Facts without applicable dates retain NULL.
+Keep all such facts at A2, apply no temporal cutoff, and keep them downstream in KG_t1/KG_t2 as specified above.
+Report per-relation counts and dated fractions, including source/precision breakdowns, invalid dates and unresolved
+representations. Preserve sufficient evidence to recompute timestamps without another dump extraction.
+
+The source audit verified named property ranges and actual release-track membership. `music.release_track` has no
+positive mediator flag in that endpoint's response; it is not promoted to a CVT route. `music.track_contribution`
+has a positive flag on schema MID `m.03zf72x`, linked by `type.object.id`; its contributor/role fields do not prove a
+primary artist, producer or engineer relation, and its inspected schema provides no from/to date property.
+Consequently no target/direct-date CVT route is enabled below. `cvt_routes: []` is an explicit absence of an enabled
+verified route, not a claim that the dump contains no CVTs. Retain relevant CVT evidence; unresolved target CVTs
+must be reported and block full-run completion. Any later route must pass the same schema/instance/semantic checks
+and be recorded through protocol review; do not introduce guessed routes just to increase dated coverage.
+
+The following block is the executable A2 configuration. `review_status: reviewed` records the authors' research
+sign-off and the verified source identities; it does not assert that the whole dump was hashed in this local audit.
+The expected compressed hash was cross-checked against pinned SHA256SUMS and LFS metadata. Every actual mounted or
+downloaded source must still pass complete SHA-256 verification before any sample or resumed extraction. Checkpoints
+reject incompatible source, protocol, rules, code or layout. Notebook execution remains sample-only by default;
+full extraction requires a successful actual Kaggle benchmark and save/restore validation first.
+
+```a2-settings
+{
+  "version": 1,
+  "review_status": "reviewed",
+  "sources": {
+    "dump": {
+      "url": "https://huggingface.co/datasets/alex999819/freebase/resolve/6e01f784a8255f14b264e0aec99320ad3a1dc97c/freebase-rdf-latest.gz",
+      "revision": "6e01f784a8255f14b264e0aec99320ad3a1dc97c",
+      "sha256": "b3d21c80dc512c8ed3c37279516340ef7a77027d593932c7c3fb22d40dfd47f4",
+      "bytes": 32191685487,
+      "snapshot": "2015-08-09"
+    },
+    "mapping": {
+      "url": "https://drive.google.com/file/d/1SqoD1_3VgqjrsOo4TJfoR_AeKe_jHl6x/view",
+      "revision": "sha256:d263440fd427618424d63b94a706d46f00f95e6b081a1b522fa7b51e5bbf7ef5",
+      "sha256": "d263440fd427618424d63b94a706d46f00f95e6b081a1b522fa7b51e5bbf7ef5",
+      "member": "lastfm-links-recbole/item_links.tsv",
+      "member_sha256": "ec6783bfae5c17b1495fcd244eabc58cf69af2ac9067bbab352ef948bb46705f",
+      "bytes": 9719930
+    }
+  },
+  "rules": {
+    "hops": 2,
+    "direction": "both",
+    "cvt_hop": "schema_semantic",
+    "timezone": "UTC",
+    "date_only": "end_of_day",
+    "partial_dates": "period_end",
+    "multiple_dates": "earliest_same_semantics",
+    "entity_life_fallback": false,
+    "recording_date": "music.recording.date",
+    "release_date": "music.release.release_date",
+    "timestamp_rules": {
+      "common.topic.notable_types": "null",
+      "music.recording.releases": "release_tail",
+      "music.recording.artist": "recording_head",
+      "music.recording.engineer": "recording_head",
+      "music.recording.producer": "recording_head",
+      "music.recording.canonical_version": "relation_only",
+      "music.recording.song": "recording_head",
+      "music.single.versions": "relation_only",
+      "music.recording.featured_artists": "recording_head"
+    },
+    "type_expansion": "terminal",
+    "cvt_routes": []
+  }
+}
+```
+
 ## 4. Step G1: measurement without a model (no GPU)
 
 Run on the built main data (the window chosen after step S) **before** any C1 run:
@@ -127,7 +237,7 @@ Run on the built main data (the window chosen after step S) **before** any C1 ru
 4. share of dated triples later than `t1` and later than `t2`, and the number of items with at least one such fact;
 5. cold-start: users and items dropped from validation and test;
 6. a hand-read sample of triples dated after the cut, per relation, to see whether the date is new information at that time
-   or only a release date or birth date (semantic check). Sample size per relation is [OPEN] and written in section 9
+   or only an event/release proxy for fact validity (semantic check). A2 does not use birth/career-start dates. Sample size per relation is [OPEN] and written in section 9
    before G1 runs; sampling is random with a recorded seed, and the reader does not see model scores.
 
 **Decision rule** [OPEN]. The threshold under which "facts after the cut" counts as approximately zero is written in section 9
@@ -228,8 +338,9 @@ filtering.
    no significance is claimed at seed level.
 6. **Claim rule** [PROPOSED]. T-KGAT beats KGAT only if it also beats the permutation control. Beating KGAT without
    beating the control means the gain does not come from time.
-7. **Known limitation.** For relations like track-to-artist the "date" is the artist's start of activity or birth date, not
-   when the fact became true or recent.
+7. **Known limitation.** A2 uses the reviewed recording/release rules in section 3. These dates are proxies for fact
+   validity, not observations of when a fact appeared in Freebase. No artist/producer/engineer birth or career-start
+   fallback is used. Undated facts remain possible sources of future information.
 
 ## 8. Gate R: refit and test
 
@@ -246,6 +357,10 @@ the report. The test is opened by the joint sign-off of both authors.
 | A0 day timezone | UTC | PROPOSED | A0 | Convention; confirmed by the author on 2026-12-11. |
 | A0 new-pair day | UTC day of the pair's minimum timestamp over the entire raw interaction file; count each pair once | PROPOSED | A0 | Meaning of first appearance; confirmed by the author on 2026-12-11. |
 | A0 settings: plausible timestamp range, density, abrupt change, collection coverage, minimum size | OPEN | OPEN | the rule is applied (after A0) | None yet; set from the A0 distributions. |
+| A2 source identity | Pinned dump revision/hash and mapping content revision in a2-settings, section 3 | CONFIRMED | A2 | Source audit and both authors' sign-off, 2026-12-13; verify actual bytes at runtime. |
+| A2 graph scope | Entire mapping; nine relations; two semantic hops; both directions; terminal type traversal | CONFIRMED | A2 | Original KGAT scope and both authors' sign-off, 2026-12-13. |
+| A2 timestamp rules | Per-relation table and UTC/raw-date/provenance rules in section 3 | CONFIRMED | A2 | Recording/release semantics; both authors' sign-off, 2026-12-13. |
+| A2 CVT routes | Only verified schema/instance/semantic routes; no target/direct-date route currently enabled | CONFIRMED | A2 | Source audit; no invented participant/role/date paths. |
 | Window length N | 5, 7, 10, 14; rule in section 5, among the lengths eligible at A0 | OPEN | main set is built | 5 and 7 are the small sets; none yet for 10 and 14. |
 | Weeks available, share of quota for runs | OPEN | OPEN | N is chosen | None yet; the quota is unverified. |
 | Floor: minimum users and items after k-core, minimum pairs | OPEN | OPEN | N is chosen | None yet; set from A0 and A3 counts. |
