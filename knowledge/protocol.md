@@ -80,21 +80,24 @@ counted exactly once, on the UTC day of its minimum timestamp over the entire ra
 row order. A pair heard on days 1, 2 and 3 is new only on day 1. This is an A0 statistic; section 2, item 3 still defines
 the model dataset's pair timestamp as the earliest listen inside the selected window.
 
-**Selection rule** [PROPOSED]. A0 produces the statistics above first. The range and the four thresholds below are [OPEN]: they are written
-in section 9 in a commit of their own, after the A0 statistics exist and before the rule is applied. Reading raw
-distributions cannot bias C1, because no KG and no model score is involved. A candidate is an end date (a whole day inside
-the plausible timestamp range, [OPEN] in section 9) with a length N in {5, 7, 10, 14}. It is eligible only if all four hold:
+**Selection rule** [PROPOSED]. A0 produces the statistics above first. The plausible timestamp range and the four thresholds
+are in section 9 (agreed by both authors on 2026-12-19, provisional until `protocol-v1`), written there in a commit of their
+own before the rule is applied. Reading raw distributions cannot bias C1, because no KG and no model score is involved. A
+candidate is an end date (a whole UTC day inside the plausible range) with a length N in {5, 7, 10, 14}. It is eligible only
+if all four hold:
 
-1. density: every day in the window has at least the threshold share of the median daily listens;
-2. no abrupt change: the largest day-to-day relative change in daily listens and in new pairs is under the threshold;
-3. collection coverage: at least the threshold share of users have a collection period that covers the whole window;
-4. size: the pairs inside the window reach the minimum needed to build train, validation and test.
+1. density: every day in the window has at least the threshold share of the median daily listens of that window;
+2. no abrupt change: for listens and for new pairs, `|x_d / x_(d-1) - 1|` between consecutive days of the window is at most
+   the threshold;
+3. collection coverage: at least the threshold share of all users have a first and a last timestamp that span the window
+   (users with either one outside the plausible range do not count as covering it);
+4. size: the sum of daily new pairs over the window, a lower bound on the distinct pairs inside it, is at least the threshold.
 
 The end date is the one for which the largest N is eligible; ties go to the higher collection coverage (criterion 3). N is
 then chosen among the eligible lengths by section 5. Neither choice may use the KG, a model score or the size of the
 inflation, because choosing the window by what it does to C1 would bias C1. The criteria are the properties a window needs for
-a clean test (enough activity, no break, users observed throughout, enough pairs to split). They are not derived from LFM-1b
-yet, so the thresholds are set only from the A0 distributions.
+a clean test (enough activity, no break, users observed throughout, enough pairs to split); the thresholds are set from the A0
+statistics only.
 
 ## 3. Knowledge graph (steps A2 and A3)
 
@@ -260,7 +263,7 @@ the report. The test is opened by the joint sign-off of both authors.
 | Window end date | from A0 by the rule in section 2 | OPEN | the rule is applied (after A0) | Data properties only; old dates had no basis. |
 | A0 day timezone | UTC | PROPOSED | A0 | Convention; confirmed by the author on 2026-12-11. |
 | A0 new-pair day | UTC day of the pair's minimum timestamp over the entire raw interaction file; count each pair once | PROPOSED | A0 | Meaning of first appearance; confirmed by the author on 2026-12-11. |
-| A0 settings: plausible timestamp range, density, abrupt change, collection coverage, minimum size | OPEN | OPEN | the rule is applied (after A0) | None yet; set from the A0 distributions. |
+| A0 settings: plausible timestamp range, density, abrupt change, collection coverage, minimum size | 2005-02-14 to 2014-09-02 UTC; >= 0.80; <= 0.15; >= 0.80; >= 1,000,000 new pairs | PROPOSED | the rule is applied (after A0) | A0 statistics. Agreed by both authors on 2026-12-19. The resulting end date, and that a change threshold of 0.10 would move it, were known when agreed; no KG or model score was used. |
 | Window length N | 5, 7, 10, 14; rule in section 5, among the lengths eligible at A0 | OPEN | main set is built | 5 and 7 are the small sets; none yet for 10 and 14. |
 | Weeks available, share of quota for runs | OPEN | OPEN | N is chosen | None yet; the quota is unverified. |
 | Floor: minimum users and items after k-core, minimum pairs | OPEN | OPEN | N is chosen | None yet; set from A0 and A3 counts. |
