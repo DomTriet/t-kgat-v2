@@ -13,7 +13,7 @@ Experimental settings:
 | Setting | Interaction | Knowledge Graph |
 | ------- | ----------- | --------------- |
 | P       | Random      | Full KG         |
-| Q       | Temporal    | Full KG         |
+| Q       | Temporal    | KG cut at the window end |
 | D       | Temporal    | Temporal KG     |
 
 Scope: warm-start only. Validation and test keep only users and items seen in train. Item cold-start is deferred and is not part of the current protocol.
