@@ -41,9 +41,13 @@ No result number is typed in this file. Numbers come from code and are recorded 
    Primary input archive: [data-last-fm.zip](https://drive.google.com/file/d/1uJv74KwX3e0w7azRlfW80kfwbHGt1ZXh/view)
    in the shared [data folder](https://drive.google.com/drive/folders/1NMkts7TVcFc9dDj1OsvsYXxK9Ms31Mfc).
    Raw interaction member verified inside the archive: `data-last-fm/lfm1b-tracks/lfm1b-tracks.inter`.
-2. **Window** [OPEN]. The end date comes from step A0 (below) and the length N from step S (section 5). Dates from earlier
+2. **Window** [OPEN]. The end date comes from step A0 (below; value in section 9) and the length N from step S (section 5). Dates from earlier
    notes are not used. The cut script (A1) takes the end date and the number of days from config; events are sorted by time
-   first, then cut.
+   first, then cut. [PROPOSED] A1 reads the raw file once and writes every candidate window (5, 7, 10 and 14 days) that
+   ends on the same date, so a later change of N does not reread 29 GB. Each window is cut from the raw file and not
+   derived from a longer one, because the earliest listen of a pair inside the last 5 days can differ from its earliest
+   listen inside the last 14. Events outside the plausible timestamp range (section 9) are excluded, counted and reported.
+   A1 does no k-core, split or cold-start filtering; that is A3.
 3. **Pair timestamp** [FIXED]. Earliest listen of the (user, item) pair inside the window. The window is scanned from the
    raw file, not from a cache that keeps the earliest listen over the whole history.
 4. **No new items** [FIXED]. Validation and test keep only users and items seen in train. The dropped counts (cold-start)
@@ -55,7 +59,9 @@ No result number is typed in this file. Numbers come from code and are recorded 
 8. **Small sets** [PROPOSED]. The 5-day and 7-day sets are the last 5 and 7 days before the chosen end date, cut from the
    same raw file by the same code, so they are nested in the main window and step S exercises the real pipeline.
 9. **Leakage check** [PROPOSED]. A test suite runs on every built set: no test pair earlier than its split boundary, no user
-   or item in validation or test that is absent from train, no duplicate pair, counts reproduce from the hashes.
+   or item in validation or test that is absent from train, no duplicate pair, counts reproduce from the hashes. For the KG
+   variant of each configuration (section 6): no dated fact later than its cut date, that is `t1` for the KG used in
+   training and validation of D, and the window end for Q. `KG_full` (P) is exempt by definition.
 
 ### Step A0: look at the raw file before cutting (no model, no KG, no scores)
 
@@ -74,21 +80,24 @@ counted exactly once, on the UTC day of its minimum timestamp over the entire ra
 row order. A pair heard on days 1, 2 and 3 is new only on day 1. This is an A0 statistic; section 2, item 3 still defines
 the model dataset's pair timestamp as the earliest listen inside the selected window.
 
-**Selection rule** [PROPOSED]. A0 produces the statistics above first. The range and the four thresholds below are [OPEN]: they are written
-in section 9 in a commit of their own, after the A0 statistics exist and before the rule is applied. Reading raw
-distributions cannot bias C1, because no KG and no model score is involved. A candidate is an end date (a whole day inside
-the plausible timestamp range, [OPEN] in section 9) with a length N in {5, 7, 10, 14}. It is eligible only if all four hold:
+**Selection rule** [PROPOSED]. A0 produces the statistics above first. The plausible timestamp range and the four thresholds
+are in section 9 (agreed by both authors on 2026-12-19, provisional until `protocol-v1`), written there in a commit of their
+own before the rule is applied. Reading raw distributions cannot bias C1, because no KG and no model score is involved. A
+candidate is an end date (a whole UTC day inside the plausible range) with a length N in {5, 7, 10, 14}. It is eligible only
+if all four hold:
 
-1. density: every day in the window has at least the threshold share of the median daily listens;
-2. no abrupt change: the largest day-to-day relative change in daily listens and in new pairs is under the threshold;
-3. collection coverage: at least the threshold share of users have a collection period that covers the whole window;
-4. size: the pairs inside the window reach the minimum needed to build train, validation and test.
+1. density: every day in the window has at least the threshold share of the median daily listens of that window;
+2. no abrupt change: for listens and for new pairs, `|x_d / x_(d-1) - 1|` between consecutive days of the window is at most
+   the threshold;
+3. collection coverage: at least the threshold share of all users have a first and a last timestamp that span the window
+   (users with either one outside the plausible range do not count as covering it);
+4. size: the sum of daily new pairs over the window, a lower bound on the distinct pairs inside it, is at least the threshold.
 
 The end date is the one for which the largest N is eligible; ties go to the higher collection coverage (criterion 3). N is
 then chosen among the eligible lengths by section 5. Neither choice may use the KG, a model score or the size of the
 inflation, because choosing the window by what it does to C1 would bias C1. The criteria are the properties a window needs for
-a clean test (enough activity, no break, users observed throughout, enough pairs to split). They are not derived from LFM-1b
-yet, so the thresholds are set only from the A0 distributions.
+a clean test (enough activity, no break, users observed throughout, enough pairs to split); the thresholds are set from the A0
+statistics only.
 
 ## 3. Knowledge graph (steps A2 and A3)
 
@@ -108,9 +117,11 @@ yet, so the thresholds are set only from the A0 distributions.
    - `KG_full`: all facts.
    - `KG_t1` and `KG_t2`: a dated fact later than the cut is removed; an undated fact is kept, because it cannot be placed
      in time. Limitation to publish: an undated fact may still encode the future.
+   - `KG_end`: a dated fact later than the end of the window is removed; an undated fact is kept. It is the KG cut to the
+     time span of the interactions, with no `t1` or `t2` split (the advisor's definition of Q, 19/12).
    - `KG_pruned`: relations under a share threshold removed (thresholds tried in step E; section 5).
 3. **Which KG is used** [PROPOSED]. Training and validation use `KG_t1`. Test (after the gate) uses `KG_t2`.
-   Configuration P and Q of C1 use `KG_full` (section 6).
+   Configuration P of C1 uses `KG_full` and Q uses `KG_end` (section 6).
 4. **Coverage** [FIXED]. Two rates, reported separately: items linked to a MID, and items that still have facts after
    filtering. No minimum is set; low coverage goes to the limitations and does not stop runs.
 5. **Time check** [FIXED]. Asked by the advisor on 08/12. When the KG is built (A2), report per relation the number of
@@ -124,7 +135,8 @@ Run on the built main data (the window chosen after step S) **before** any C1 ru
 1. share of items linked to a MID, and entities per item (KG coverage);
 2. graph size: nodes and edges of `KG_full`, `KG_t1`, and the pruned KG;
 3. the time check of section 3, item 5, on the built data;
-4. share of dated triples later than `t1` and later than `t2`, and the number of items with at least one such fact;
+4. share of dated triples later than `t1`, later than `t2` and later than the window end (the facts that Q removes from
+   `KG_full`), and the number of items with at least one such fact;
 5. cold-start: users and items dropped from validation and test;
 6. a hand-read sample of triples dated after the cut, per relation, to see whether the date is new information at that time
    or only a release date or birth date (semantic check). Sample size per relation is [OPEN] and written in section 9
@@ -148,7 +160,8 @@ in total over 3 accounts, reset weekly.
    eligible, estimate the hours of C1 and T plus a margin for reruns, using the largest epoch cap (200) as an upper bound;
    redo the estimate once when E fixes the cap. Add the cost of option 2 below if it is used.
 3. Budget = weekly quota x weeks available x share of the quota allowed for runs (the last two are [OPEN], section 9).
-4. N is the largest candidate whose estimate fits the budget. If even N = 5 does not fit, reduce the models first (section 6).
+4. N is the largest candidate whose estimate fits the budget. If even N = 5 does not fit, reduce the models first (section 6;
+   KGAT without KG is already out).
 5. Floor: the main set must keep at least the minimum users and items after k-core (A3) and the minimum pairs (A0); the
    minima are [OPEN] (section 9). The floor uses A0 and A3 counts only, never G1, because G1 needs the KG. If it is hit,
    report it and do not shrink further. Few dated triples after the cut is a G1 result (section 4); it never changes N.
@@ -167,8 +180,8 @@ standard deviation over 3 seeds of the reference option, measured once at the st
 
 Two comparisons are measured in E but select nothing:
 
-- **With or without KG.** KGAT keeps its KG in every experiment, because C1 and C2 are about KGAT. KGAT without KG is a C1
-  model (section 6); its score here is for reference.
+- **With or without KG.** KGAT keeps its KG in every experiment, because C1 and C2 are about KGAT. KGAT without KG is not
+  run (section 6), so this comparison is not measured.
 - **Data size** (1/4, 1/2, full of the small set). It shows how the score scales with data; N comes only from the budget rule.
 
 The options above are [PROPOSED]. Only the methods that win in E enter P.
@@ -194,20 +207,25 @@ filtering.
 | Config | Split | KG | Role |
 |---|---|---|---|
 | P (paper) | random | `KG_full` | what KGAT's protocol does |
-| Q | temporal | `KG_full` | isolates the part due to a KG with future facts |
+| Q | temporal | `KG_end` (facts dated after the window end removed; no `t1` or `t2`) | separates the split from the KG that has facts after `t1` |
 | D (thesis) | temporal | `KG_t1` (train, validation) | the correct protocol |
 
-- **Models** [PROPOSED]: BPR-MF, KGAT without KG, KGAT. Priority is to run all three; both authors re-decide after step S,
-  when the real seconds per epoch are known, and any reduction is written here before the tag.
-- **Seeds** [OPEN]: 3 (section 9). Total 21 fits: BPR-MF in P and Q (6 fits), KGAT without KG in P and Q (6), KGAT in P, Q, D (9).
-- **Sanity check** [PROPOSED]: BPR-MF and KGAT without KG ignore the KG, and the item set does not depend on the KG variant
-  (section 3, item 4), so Q and D give them identical data and one fit serves both. Check that the interaction files of Q
-  and D have the same hash; if not, there is a bug and nothing further is read. If step S shows BPR-MF is cheap, also fit
-  BPR-MF 3 times at D and compare the scores with Q within seed noise; this is decided after S, before the tag.
+- **Models** [PROPOSED]: BPR-MF and KGAT. The advisor suggested on 19/12 to drop KGAT without KG (and even BPR-MF) from
+  C1; the authors drop KGAT without KG and keep BPR-MF. Both authors re-decide after step S, when the real seconds per epoch
+  are known, and any further reduction is written here before the tag.
+- **Seeds** [OPEN]: 3 (section 9). Total 15 fits: BPR-MF in P and Q (6 fits), KGAT in P, Q, D (9).
+- **Sanity check** [PROPOSED]: BPR-MF ignores the KG, and the item set does not depend on the KG variant (section 3,
+  item 4), so Q and D give it identical data and one fit serves both. Check that the interaction files of Q and D have the
+  same hash; this is a data check and needs no model. If it fails, there is a bug and nothing further is read. If step S
+  shows BPR-MF is cheap, also fit BPR-MF 3 times at D and compare the scores with Q within seed noise; this is decided after
+  S, before the tag.
 - **Evaluation set** [PROPOSED]: the validation set of each configuration, which keeps the test closed. Measuring C1 on test
   would open it, so that belongs to gate R (section 8).
 - **Metrics** [PROPOSED]: Recall@20 and NDCG@20, full ranking over all items not in the user's training history.
-- **Decomposition**: total inflation = P − D; split part = P − Q; KG part = Q − D.
+- **Decomposition**: total inflation = P − D. For BPR-MF, which ignores the KG, P − Q is the split effect alone. For KGAT,
+  P − Q is the split effect plus the removal of facts dated after the window end (the share measured in G1, section 4,
+  item 4, bounds the second part), and Q − D is the effect of facts dated after `t1` and not after the window end. If the
+  G1 share of facts after `t1` is under the threshold of section 4, Q − D is zero by construction.
 - **Uncertainty** [PROPOSED]: the evaluation sets of P and D differ, so users cannot be paired. Report (P − D) / D with a 95%
   bootstrap interval over users, and say plainly when the interval contains 0.
 
@@ -242,10 +260,10 @@ the report. The test is opened by the joint sign-off of both authors.
 
 | Parameter | Value or candidates | Status | Decided before | Basis |
 |---|---|---|---|---|
-| Window end date | from A0 by the rule in section 2 | OPEN | the rule is applied (after A0) | Data properties only; old dates had no basis. |
+| Window end date | 2012-05-31 (UTC, inclusive) | PROPOSED | the rule is applied (after A0) | Rule of section 2 with the settings below; 5, 7, 10 and 14 days are all eligible. Inputs: A0 `daily_stats.csv` (sha256 9e0388a6...) and `user_periods.csv` (sha256 cb1472da...). |
 | A0 day timezone | UTC | PROPOSED | A0 | Convention; confirmed by the author on 2026-12-11. |
 | A0 new-pair day | UTC day of the pair's minimum timestamp over the entire raw interaction file; count each pair once | PROPOSED | A0 | Meaning of first appearance; confirmed by the author on 2026-12-11. |
-| A0 settings: plausible timestamp range, density, abrupt change, collection coverage, minimum size | OPEN | OPEN | the rule is applied (after A0) | None yet; set from the A0 distributions. |
+| A0 settings: plausible timestamp range, density, abrupt change, collection coverage, minimum size | 2005-02-14 to 2014-09-02 UTC; >= 0.80; <= 0.15; >= 0.80; >= 1,000,000 new pairs | PROPOSED | the rule is applied (after A0) | A0 statistics. Agreed by both authors on 2026-12-19. The resulting end date, and that a change threshold of 0.10 would move it, were known when agreed; no KG or model score was used. |
 | Window length N | 5, 7, 10, 14; rule in section 5, among the lengths eligible at A0 | OPEN | main set is built | 5 and 7 are the small sets; none yet for 10 and 14. |
 | Weeks available, share of quota for runs | OPEN | OPEN | N is chosen | None yet; the quota is unverified. |
 | Floor: minimum users and items after k-core, minimum pairs | OPEN | OPEN | N is chosen | None yet; set from A0 and A3 counts. |
@@ -264,7 +282,8 @@ the report. The test is opened by the joint sign-off of both authors.
 | `lr`, `l2` grid | OPEN | OPEN | P | None yet. |
 | `lr`, `l2` from a small set to the main window | option 1 (as is) or option 2 (choose again) | OPEN | main set is built | Section 5, P. |
 | C1 pool | the main window of length N | PROPOSED | main set is built | Small sets serve S, E and P only. |
-| C1 models | BPR-MF, KGAT without KG, KGAT (21 fits); may be reduced after S; 3 extra BPR-MF fits at D if S shows them cheap | PROPOSED | S | Priority is all three; real GPU hours decide. |
+| C1 models | BPR-MF, KGAT (15 fits: BPR-MF 6, KGAT 9); may be reduced after S; 3 extra BPR-MF fits at D if S shows them cheap | PROPOSED | S | Advisor's suggestion of 19/12 to drop the no-KG model; real GPU hours decide. |
+| Q KG variant | `KG_end`: facts dated after the window end removed, undated kept, no `t1` or `t2` | PROPOSED | C1 | Advisor's definition of Q, 19/12. |
 | C1 evaluation set | validation of each configuration | PROPOSED | C1 | Keeps the test closed. |
 | Metrics and tests | Recall@20, NDCG@20; bootstrap 95%; Wilcoxon + Holm, alpha 0.05 | PROPOSED | C1 | Convention (the KGAT paper reports @20); standard tests. |
 | `gamma` grid | 1, 3, 10 | PROPOSED | T | Log spacing; none yet beyond that. |
@@ -290,3 +309,7 @@ the report. The test is opened by the joint sign-off of both authors.
    own optimum. Both effects tend to lower the estimated inflation.
 5. With option 1 (section 5, P), `lr` and `l2` chosen on a small set were not checked on the main window.
 6. Until gate R is opened every score is a validation score and carries selection optimism from E, P and the choice of `gamma`.
+7. Q cuts the KG at the window end, so for KGAT the difference P − Q mixes the split effect with the removal of facts dated
+   after the window end. BPR-MF gives the split effect alone, but it is a different model.
+8. KGAT without KG is not run, so the report does not measure how much the KG adds to KGAT's score. BPR-MF is the only
+   model without a KG.
