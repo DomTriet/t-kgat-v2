@@ -41,7 +41,7 @@ No result number is typed in this file. Numbers come from code and are recorded 
    Primary input archive: [data-last-fm.zip](https://drive.google.com/file/d/1uJv74KwX3e0w7azRlfW80kfwbHGt1ZXh/view)
    in the shared [data folder](https://drive.google.com/drive/folders/1NMkts7TVcFc9dDj1OsvsYXxK9Ms31Mfc).
    Raw interaction member verified inside the archive: `data-last-fm/lfm1b-tracks/lfm1b-tracks.inter`.
-2. **Window** [OPEN]. The end date comes from step A0 (below) and the length N from step S (section 5). Dates from earlier
+2. **Window** [OPEN]. The end date comes from step A0 (below; value in section 9) and the length N from step S (section 5). Dates from earlier
    notes are not used. The cut script (A1) takes the end date and the number of days from config; events are sorted by time
    first, then cut. [PROPOSED] A1 reads the raw file once and writes every candidate window (5, 7, 10 and 14 days) that
    ends on the same date, so a later change of N does not reread 29 GB. Each window is cut from the raw file and not
@@ -260,7 +260,7 @@ the report. The test is opened by the joint sign-off of both authors.
 
 | Parameter | Value or candidates | Status | Decided before | Basis |
 |---|---|---|---|---|
-| Window end date | from A0 by the rule in section 2 | OPEN | the rule is applied (after A0) | Data properties only; old dates had no basis. |
+| Window end date | 2012-05-31 (UTC, inclusive) | PROPOSED | the rule is applied (after A0) | Rule of section 2 with the settings below; 5, 7, 10 and 14 days are all eligible. Inputs: A0 `daily_stats.csv` (sha256 9e0388a6...) and `user_periods.csv` (sha256 cb1472da...). |
 | A0 day timezone | UTC | PROPOSED | A0 | Convention; confirmed by the author on 2026-12-11. |
 | A0 new-pair day | UTC day of the pair's minimum timestamp over the entire raw interaction file; count each pair once | PROPOSED | A0 | Meaning of first appearance; confirmed by the author on 2026-12-11. |
 | A0 settings: plausible timestamp range, density, abrupt change, collection coverage, minimum size | 2005-02-14 to 2014-09-02 UTC; >= 0.80; <= 0.15; >= 0.80; >= 1,000,000 new pairs | PROPOSED | the rule is applied (after A0) | A0 statistics. Agreed by both authors on 2026-12-19. The resulting end date, and that a change threshold of 0.10 would move it, were known when agreed; no KG or model score was used. |
